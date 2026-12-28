@@ -19,8 +19,18 @@ import {
   normalizeJumlahGrup,
   parseGrupNomor,
 } from '../lib/grup';
+import {
+  analisisTandaiKode,
+  filterPegangan,
+  getItemCekScope,
+  getPeganganItems,
+  isModePegangan,
+  isPegangan,
+  parseDaftarKode,
+} from '../lib/pegangan';
 
 const PREVIEW_LIMIT = 15;
+const MISSING_CODES_LIMIT = 15;
 const ALL_GRUP_OPTIONS = daftarGrup(MAX_JUMLAH_GRUP);
 const JUMLAH_GRUP_CHOICES = Array.from(
   { length: MAX_JUMLAH_GRUP - MIN_JUMLAH_GRUP + 1 },
@@ -39,6 +49,8 @@ export default function ItemTab({
   onLinkBarcode,
   onSaveSettings,
   onBagiGrup,
+  onSetItemPegangan,
+  onBulkSetPegangan,
 }) {
   const effectiveToday = today || getTodayDateStr();
   const safeJumlahGrupSetting = normalizeJumlahGrup(
@@ -91,6 +103,7 @@ export default function ItemTab({
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [newGrup, setNewGrup] = useState('');
+  const [newPegangan, setNewPegangan] = useState(false);
   const [sysPkg, setSysPkg] = useState('');
   const [sysFrc, setSysFrc] = useState('');
   const [availPkg, setAvailPkg] = useState('');
@@ -99,17 +112,32 @@ export default function ItemTab({
   const [formSuccess, setFormSuccess] = useState('');
   const [savingNew, setSavingNew] = useState(false);
 
+  // State Item Pegangan (tandai massal dari daftar kode)
+  const [bulkKodeText, setBulkKodeText] = useState('');
+  const [bulkPreviewCodes, setBulkPreviewCodes] = useState(null);
+  const [showAllMissingCodes, setShowAllMissingCodes] = useState(false);
+  const [savingBulkPegangan, setSavingBulkPegangan] = useState(false);
+  const [bulkPeganganError, setBulkPeganganError] = useState('');
+  const [bulkPeganganResult, setBulkPeganganResult] = useState(null);
+
+  // Filter & pencarian Daftar Item
+  const [peganganFilter, setPeganganFilter] = useState('semua');
   const [search, setSearch] = useState('');
 
-  // State edit stok & grup item
+  // State edit stok, grup & pegangan item
   const [editingId, setEditingId] = useState(null);
   const [editPkg, setEditPkg] = useState('');
   const [editFrc, setEditFrc] = useState('');
   const [editAvailPkg, setEditAvailPkg] = useState('');
   const [editAvailFrc, setEditAvailFrc] = useState('');
   const [editGrup, setEditGrup] = useState('');
+  const [editPegangan, setEditPegangan] = useState(false);
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // State toggle pegangan per item
+  const [togglingPeganganIds, setTogglingPeganganIds] = useState({});
+  const [peganganItemErrors, setPeganganItemErrors] = useState({});
 
   // State konfirmasi hapus per item
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -120,7 +148,30 @@ export default function ItemTab({
   const [confirmUnlinkId, setConfirmUnlinkId] = useState(null);
   const [unlinkingId, setUnlinkingId] = useState(null);
 
-  // Ringkasan distribusi grup item saat ini
+  // Cakupan Item Pegangan
+  const peganganItems = useMemo(() => getPeganganItems(items), [items]);
+  const peganganCount = peganganItems.length;
+  const nonPeganganCount = items.length - peganganCount;
+  const modePegangan = useMemo(() => isModePegangan(items), [items]);
+  const cekScopeItems = useMemo(() => getItemCekScope(items), [items]);
+
+  const scopeSignature = useMemo(
+    () => cekScopeItems.map((it) => it.id).join(','),
+    [cekScopeItems]
+  );
+
+  // Bersihkan pratinjau pembagian grup jika cakupan item berubah
+  useEffect(() => {
+    setGrupPreview(null);
+  }, [scopeSignature]);
+
+  // Pratinjau analisis tandai pegangan dari daftar kode
+  const bulkAnalysis = useMemo(() => {
+    if (!bulkPreviewCodes) return null;
+    return analisisTandaiKode(items, bulkPreviewCodes);
+  }, [items, bulkPreviewCodes]);
+
+  // Ringkasan distribusi grup item dalam cakupan cek saat ini
   const grupDistribution = useMemo(() => {
     const counts = new Map();
     for (const g of daftarGrup(safeJumlahGrupSetting)) {
@@ -128,7 +179,7 @@ export default function ItemTab({
     }
     let unassignedCount = 0;
 
-    for (const item of items) {
+    for (const item of cekScopeItems) {
       if (item.grup) {
         counts.set(item.grup, (counts.get(item.grup) || 0) + 1);
       } else {
@@ -141,7 +192,7 @@ export default function ItemTab({
     );
 
     return { entries, unassignedCount };
-  }, [items, safeJumlahGrupSetting]);
+  }, [cekScopeItems, safeJumlahGrupSetting]);
 
   // Grup hari ini menurut pengaturan tersimpan
   const todayIsWeekend = isAkhirPekan(effectiveToday);
@@ -196,14 +247,101 @@ export default function ItemTab({
   }, [grupPreview]);
 
   function handlePreviewBagiGrup() {
-    if (items.length === 0 || savingBagiGrup) return;
+    if (cekScopeItems.length === 0 || savingBagiGrup) return;
     setBagiGrupError('');
     setBagiGrupResult(null);
-    const assignments = bagiGrup(items, selectedJumlahGrup);
+    const assignments = bagiGrup(cekScopeItems, selectedJumlahGrup);
     setGrupPreview({
       jumlahGrup: selectedJumlahGrup,
       assignments,
     });
+  }
+
+  function handlePreviewBulkPegangan() {
+    if (savingBulkPegangan) return;
+    setBulkPeganganError('');
+    setBulkPeganganResult(null);
+    const parsedCodes = parseDaftarKode(bulkKodeText);
+    if (parsedCodes.length === 0) {
+      setBulkPreviewCodes(null);
+      setBulkPeganganError('Masukkan minimal satu kode item dulu ya.');
+      return;
+    }
+    setBulkPreviewCodes(parsedCodes);
+    setShowAllMissingCodes(false);
+  }
+
+  function handleCancelBulkPegangan() {
+    if (savingBulkPegangan) return;
+    setBulkPreviewCodes(null);
+    setBulkPeganganError('');
+    setShowAllMissingCodes(false);
+  }
+
+  async function handleConfirmBulkPegangan() {
+    if (!bulkAnalysis || !onBulkSetPegangan || savingBulkPegangan) return;
+    const idsToMark = bulkAnalysis.toMarkItems.map((it) => it.id);
+    if (idsToMark.length === 0) return;
+
+    setBulkPeganganError('');
+    setBulkPeganganResult(null);
+    setSavingBulkPegangan(true);
+    try {
+      const res = await onBulkSetPegangan(idsToMark, true);
+      setBulkPeganganResult({
+        ...res,
+        requestedCount: idsToMark.length,
+        alreadyPeganganCount: bulkAnalysis.alreadyPeganganItems.length,
+        missingCount: bulkAnalysis.missingCodes.length,
+      });
+
+      const hasFailure =
+        res.failedCount > 0 || (res.errors && res.errors.length > 0);
+      if (res.updatedCount > 0 || !hasFailure) {
+        setBulkPreviewCodes(null);
+        setShowAllMissingCodes(false);
+      }
+      if (!hasFailure) {
+        setBulkKodeText('');
+      }
+    } catch (err) {
+      setBulkPeganganError(
+        `Gagal menandai item pegangan: ${err?.message || 'terjadi kesalahan'}`
+      );
+    } finally {
+      setSavingBulkPegangan(false);
+    }
+  }
+
+  async function handleToggleItemPegangan(item) {
+    if (!onSetItemPegangan || togglingPeganganIds[item.id]) return;
+    const nextValue = !isPegangan(item);
+
+    setPeganganItemErrors((prev) => {
+      if (!prev[item.id]) return prev;
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    setTogglingPeganganIds((prev) => ({ ...prev, [item.id]: true }));
+
+    try {
+      const res = await onSetItemPegangan(item.id, nextValue);
+      if (res?.error) {
+        setPeganganItemErrors((prev) => ({ ...prev, [item.id]: res.error }));
+      }
+    } catch (err) {
+      setPeganganItemErrors((prev) => ({
+        ...prev,
+        [item.id]: `Gagal ubah status pegangan: ${err?.message || 'terjadi kesalahan'}`,
+      }));
+    } finally {
+      setTogglingPeganganIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    }
   }
 
   function handleCancelBagiGrup() {
@@ -544,6 +682,7 @@ export default function ItemTab({
       code: code.trim() || null,
       name: cleanName,
       grup: newGrup || null,
+      pegangan: newPegangan,
       sys_pkg: pkgParsed.value,
       sys_frc: frcParsed.value,
       avail_pkg: availPkgParsed.value,
@@ -559,6 +698,7 @@ export default function ItemTab({
     setCode('');
     setName('');
     setNewGrup('');
+    setNewPegangan(false);
     setSysPkg('');
     setSysFrc('');
     setAvailPkg('');
@@ -577,6 +717,7 @@ export default function ItemTab({
     setEditAvailPkg(String(item.avail_pkg ?? 0));
     setEditAvailFrc(String(item.avail_frc ?? 0));
     setEditGrup(item.grup || '');
+    setEditPegangan(isPegangan(item));
   }
 
   function cancelEdit() {
@@ -614,6 +755,7 @@ export default function ItemTab({
       avail_pkg: availPkgParsed.value,
       avail_frc: availFrcParsed.value,
       grup: editGrup || null,
+      pegangan: editPegangan,
     });
     setSavingEdit(false);
 
@@ -654,16 +796,32 @@ export default function ItemTab({
     setConfirmUnlinkId(null);
   }
 
+  const peganganFilteredItems = useMemo(
+    () => filterPegangan(items, peganganFilter),
+    [items, peganganFilter]
+  );
+
   const query = search.trim().toLowerCase();
   const filteredItems = query
-    ? items.filter(
+    ? peganganFilteredItems.filter(
         (item) =>
           item.name.toLowerCase().includes(query) ||
           (item.code && item.code.toLowerCase().includes(query)) ||
           (item.grup && item.grup.toLowerCase().includes(query)) ||
           (item.barcode && item.barcode.toLowerCase().includes(query))
       )
-    : items;
+    : peganganFilteredItems;
+
+  const isDaftarFiltered = peganganFilter !== 'semua' || query.length > 0;
+
+  const visibleMissingCodes = bulkAnalysis
+    ? showAllMissingCodes
+      ? bulkAnalysis.missingCodes
+      : bulkAnalysis.missingCodes.slice(0, MISSING_CODES_LIMIT)
+    : [];
+  const hiddenMissingCount = bulkAnalysis
+    ? Math.max(0, bulkAnalysis.missingCodes.length - visibleMissingCodes.length)
+    : 0;
 
   const canConfirmMontok =
     Boolean(previewAnalysis) &&
@@ -941,13 +1099,309 @@ export default function ItemTab({
         )}
       </section>
 
+      <section className="card pegangan-card stack-md">
+        <div className="stack-sm">
+          <div className="section-head">
+            <h2 className="section-title">Item Pegangan</h2>
+            <span
+              className={`badge ${
+                modePegangan ? 'badge-pegangan-active' : 'badge-done'
+              }`}
+            >
+              {modePegangan ? 'Mode Pegangan Aktif' : 'Mode Lama'}
+            </span>
+          </div>
+
+          {modePegangan ? (
+            <div className="pegangan-mode-box pegangan-mode-box-active">
+              <div className="pegangan-mode-count num">
+                <strong>{peganganCount}</strong> item pegangan dari{' '}
+                <strong>{items.length}</strong> total item
+              </div>
+              <p className="muted-text small-note">
+                Grup Cek Bergilir dan daftar wajib di tab Hari Ini hanya
+                menghitung item pegangan. Item bukan pegangan (
+                <span className="num">{nonPeganganCount}</span> item) tetap bisa
+                dicari atau discan barcode di luar daftar.
+              </p>
+            </div>
+          ) : (
+            <div className="pegangan-mode-box">
+              <div className="pegangan-mode-count">
+                Belum ada item pegangan (mode lama aktif)
+              </div>
+              <p className="muted-text small-note">
+                Saat ini semua <strong className="num">{items.length}</strong>{' '}
+                item dipakai untuk Grup Cek Bergilir dan tab Hari Ini. Begitu
+                minimal 1 item ditandai sebagai pegangan, daftar wajib otomatis
+                fokus ke item pegangan saja.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <hr className="grup-divider" />
+
+        <div className="stack-sm">
+          <div>
+            <h3 className="grup-section-subtitle">Tandai dari daftar kode</h3>
+            <p className="muted-text small-note">
+              Tempel daftar kode item (pisahkan dengan baris baru, koma, titik
+              koma, tab, atau spasi). Cek pratinjau dulu sebelum data diubah.
+            </p>
+          </div>
+
+          <div className="field">
+            <label htmlFor="bulk-pegangan-codes">Daftar Kode Item</label>
+            <textarea
+              id="bulk-pegangan-codes"
+              className="bulk-code-textarea"
+              rows={5}
+              placeholder={'Contoh:\nSKU-001\nSKU-002, SKU-003'}
+              value={bulkKodeText}
+              onChange={(e) => {
+                setBulkKodeText(e.target.value);
+                if (bulkPeganganError) setBulkPeganganError('');
+              }}
+              disabled={savingBulkPegangan}
+            />
+          </div>
+
+          <button
+            type="button"
+            className={`btn btn-block ${
+              bulkAnalysis ? 'btn-secondary' : 'btn-primary'
+            }`}
+            onClick={handlePreviewBulkPegangan}
+            disabled={savingBulkPegangan || bulkKodeText.trim().length === 0}
+          >
+            {bulkAnalysis ? 'Perbarui Pratinjau' : 'Lihat Pratinjau'}
+          </button>
+
+          {bulkPeganganError && (
+            <div className="alert alert-error" role="alert">
+              {bulkPeganganError}
+            </div>
+          )}
+
+          {bulkPeganganResult && (() => {
+            const hasErrors =
+              bulkPeganganResult.failedCount > 0 ||
+              (bulkPeganganResult.errors &&
+                bulkPeganganResult.errors.length > 0);
+            const alertClass = !hasErrors
+              ? 'alert-success'
+              : bulkPeganganResult.updatedCount > 0
+                ? 'alert-warn'
+                : 'alert-error';
+            return (
+              <div
+                className={`alert ${alertClass} stack-sm`}
+                role={hasErrors ? 'alert' : 'status'}
+              >
+                <div>
+                  <strong>
+                    {!hasErrors
+                      ? 'Item pegangan berhasil ditandai!'
+                      : bulkPeganganResult.updatedCount > 0
+                        ? 'Tandai item pegangan selesai sebagian'
+                        : 'Gagal menandai item pegangan'}
+                  </strong>
+                  <div>
+                    Berhasil ditandai:{' '}
+                    <strong className="num">
+                      {bulkPeganganResult.updatedCount}
+                    </strong>{' '}
+                    item
+                    {bulkPeganganResult.failedCount > 0 && (
+                      <>
+                        {' '}
+                        (gagal:{' '}
+                        <strong className="num">
+                          {bulkPeganganResult.failedCount}
+                        </strong>
+                        )
+                      </>
+                    )}
+                    {bulkPeganganResult.alreadyPeganganCount > 0 && (
+                      <>
+                        {' '}
+                        · sudah pegangan:{' '}
+                        <span className="num">
+                          {bulkPeganganResult.alreadyPeganganCount}
+                        </span>
+                      </>
+                    )}
+                    {bulkPeganganResult.missingCount > 0 && (
+                      <>
+                        {' '}
+                        · tidak ditemukan:{' '}
+                        <span className="num">
+                          {bulkPeganganResult.missingCount}
+                        </span>
+                      </>
+                    )}
+                    .
+                  </div>
+                </div>
+                {bulkPeganganResult.errors &&
+                  bulkPeganganResult.errors.length > 0 && (
+                    <ul className="montok-error-list">
+                      {bulkPeganganResult.errors.slice(0, 3).map((msg, idx) => (
+                        <li key={idx}>{msg}</li>
+                      ))}
+                      {bulkPeganganResult.errors.length > 3 && (
+                        <li>
+                          ...dan {bulkPeganganResult.errors.length - 3} error
+                          lainnya.
+                        </li>
+                      )}
+                    </ul>
+                  )}
+              </div>
+            );
+          })()}
+
+          {bulkAnalysis && (
+            <div className="inline-panel stack-md">
+              <div className="stack-sm">
+                <p className="inline-panel-title">
+                  Pratinjau Tandai Item Pegangan
+                </p>
+                <p className="muted-text small-note">
+                  Belum ada data yang berubah. Periksa ringkasan di bawah lalu
+                  konfirmasi untuk menandai item.
+                </p>
+
+                <div className="montok-stats-grid">
+                  <div className="montok-stat-box">
+                    <span className="montok-stat-label">Kode unik</span>
+                    <strong className="montok-stat-val num">
+                      {bulkAnalysis.codes.length}
+                    </strong>
+                  </div>
+                  <div className="montok-stat-box">
+                    <span className="montok-stat-label">Item cocok</span>
+                    <strong className="montok-stat-val num">
+                      {bulkAnalysis.matchedItems.length}
+                    </strong>
+                    {bulkAnalysis.matchedItems.length >
+                      bulkAnalysis.matchedCodes.length && (
+                      <span className="muted-text small-note">
+                        dari {bulkAnalysis.matchedCodes.length} kode cocok
+                      </span>
+                    )}
+                  </div>
+                  <div className="montok-stat-box">
+                    <span className="montok-stat-label">Sudah pegangan</span>
+                    <strong className="montok-stat-val num">
+                      {bulkAnalysis.alreadyPeganganItems.length}
+                    </strong>
+                  </div>
+                  <div className="montok-stat-box pegangan-stat-highlight">
+                    <span className="montok-stat-label">Akan ditandai</span>
+                    <strong className="montok-stat-val num">
+                      {bulkAnalysis.toMarkItems.length}
+                    </strong>
+                  </div>
+                </div>
+
+                {bulkAnalysis.missingCodes.length > 0 && (
+                  <div className="pegangan-missing-box stack-sm">
+                    <div className="pegangan-missing-head">
+                      <strong>
+                        Kode tidak ditemukan ({bulkAnalysis.missingCodes.length}
+                        )
+                      </strong>
+                    </div>
+                    <div className="pegangan-missing-chips">
+                      {visibleMissingCodes.map((missingCode) => (
+                        <span
+                          key={missingCode}
+                          className="code-pill pegangan-missing-pill"
+                        >
+                          {missingCode}
+                        </span>
+                      ))}
+                    </div>
+                    {bulkAnalysis.missingCodes.length > MISSING_CODES_LIMIT && (
+                      <div className="montok-more-row">
+                        <span className="muted-text small-note">
+                          {hiddenMissingCount > 0
+                            ? `Menampilkan ${visibleMissingCodes.length} dari ${bulkAnalysis.missingCodes.length} kode (+${hiddenMissingCount} lainnya)`
+                            : `Menampilkan semua ${bulkAnalysis.missingCodes.length} kode`}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-text-link"
+                          onClick={() => setShowAllMissingCodes((v) => !v)}
+                          disabled={savingBulkPegangan}
+                        >
+                          {hiddenMissingCount > 0 ? 'Lihat semua' : 'Ringkas'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {bulkAnalysis.toMarkItems.length === 0 && (
+                  <div className="alert alert-info" role="note">
+                    {bulkAnalysis.alreadyPeganganItems.length > 0
+                      ? 'Semua item yang cocok sudah berstatus Pegangan, jadi belum ada item baru yang perlu ditandai.'
+                      : 'Tidak ada kode yang cocok dengan daftar item saat ini.'}
+                  </div>
+                )}
+              </div>
+
+              <div className="stack-sm">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  onClick={handleConfirmBulkPegangan}
+                  disabled={
+                    savingBulkPegangan || bulkAnalysis.toMarkItems.length === 0
+                  }
+                >
+                  {savingBulkPegangan
+                    ? 'Lagi menandai item...'
+                    : `Tandai ${bulkAnalysis.toMarkItems.length} Item`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-block"
+                  onClick={handleCancelBulkPegangan}
+                  disabled={savingBulkPegangan}
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       <section className="card grup-card stack-md">
         <div>
           <h2 className="section-title">Grup Cek Bergilir</h2>
           <p className="muted-text">
-            Bagi semua item ke beberapa grup supaya tiap hari kerja (Senin–Jumat)
-            cukup cek 1 grup secara bergilir. Item yang selisih atau tertinggal
-            &gt;7 hari tetap otomatis muncul di tab Hari Ini.
+            {modePegangan ? (
+              <>
+                Cakupan aktif:{' '}
+                <strong className="num">{cekScopeItems.length}</strong> item
+                pegangan (dari total{' '}
+                <strong className="num">{items.length}</strong> item). Pembagian
+                grup hanya mengatur item pegangan dan tidak mengubah grup item
+                bukan pegangan.
+              </>
+            ) : (
+              <>
+                Cakupan aktif: semua{' '}
+                <strong className="num">{cekScopeItems.length}</strong> item
+                (mode lama, karena belum ada item pegangan). Bagi item ke
+                beberapa grup supaya tiap hari kerja (Senin–Jumat) cukup cek 1
+                grup secara bergilir.
+              </>
+            )}
           </p>
         </div>
 
@@ -981,7 +1435,13 @@ export default function ItemTab({
         </div>
 
         <div className="stack-sm">
-          <span className="grup-sublabel">Jumlah item per grup saat ini:</span>
+          <span className="grup-sublabel">
+            Jumlah item per grup saat ini (
+            {modePegangan
+              ? `${cekScopeItems.length} item pegangan`
+              : `semua ${cekScopeItems.length} item`}
+            ):
+          </span>
           <div className="grup-summary-chips">
             {grupDistribution.entries.map(([grupLabel, count]) => (
               <div key={grupLabel} className="grup-summary-chip">
@@ -1030,13 +1490,15 @@ export default function ItemTab({
             grupPreview ? 'btn-secondary' : 'btn-primary'
           }`}
           onClick={handlePreviewBagiGrup}
-          disabled={items.length === 0 || savingBagiGrup}
+          disabled={cekScopeItems.length === 0 || savingBagiGrup}
         >
-          {items.length === 0
+          {cekScopeItems.length === 0
             ? 'Tambah Item Dulu untuk Bagi Grup'
             : grupPreview
               ? `Buat Ulang Pratinjau (${selectedJumlahGrup} Grup)`
-              : 'Bagi Grup Otomatis'}
+              : modePegangan
+                ? `Bagi Grup Otomatis (${cekScopeItems.length} Item Pegangan)`
+                : 'Bagi Grup Otomatis'}
         </button>
 
         {bagiGrupError && (
@@ -1118,12 +1580,15 @@ export default function ItemTab({
             <div>
               <p className="inline-panel-title">
                 Pratinjau Pembagian ({grupPreview.jumlahGrup} Grup ·{' '}
-                {grupPreview.assignments.length} Item)
+                {grupPreview.assignments.length}{' '}
+                {modePegangan ? 'Item Pegangan' : 'Item'})
               </p>
               <p className="muted-text small-note">
                 Belum ada data yang berubah. Urutan mengikuti kode item lalu
-                nama item. Kalau disimpan, hari ini ditetapkan sebagai{' '}
-                <strong>G1</strong>.
+                nama item.
+                {modePegangan &&
+                  ' Grup item bukan pegangan tidak akan diubah.'}{' '}
+                Kalau disimpan, hari ini ditetapkan sebagai <strong>G1</strong>.
               </p>
             </div>
 
@@ -1311,6 +1776,17 @@ export default function ItemTab({
             </select>
           </div>
 
+          <label className="checkbox-row" htmlFor="item-new-pegangan">
+            <input
+              id="item-new-pegangan"
+              type="checkbox"
+              checked={newPegangan}
+              onChange={(e) => setNewPegangan(e.target.checked)}
+              disabled={savingNew}
+            />
+            <span>Item pegangan</span>
+          </label>
+
           <div className="grid-2">
             <div className="field">
               <label htmlFor="item-sys-pkg">OnHand/Komp. PKG</label>
@@ -1387,18 +1863,55 @@ export default function ItemTab({
 
       <section className="stack-md">
         <div className="section-head">
-          <h2 className="section-title">Daftar Item ({items.length})</h2>
+          <h2 className="section-title">
+            Daftar Item (
+            {isDaftarFiltered
+              ? `${filteredItems.length} dari ${items.length}`
+              : items.length}
+            )
+          </h2>
         </div>
 
-        {items.length > 4 && (
-          <div className="field">
-            <input
-              type="search"
-              placeholder="Cari nama, kode, grup, atau barcode item..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label="Cari item"
-            />
+        {items.length > 0 && (
+          <div className="stack-sm">
+            <div
+              className="pegangan-filter-bar"
+              role="group"
+              aria-label="Filter item pegangan"
+            >
+              {[
+                { id: 'semua', label: 'Semua', count: items.length },
+                { id: 'pegangan', label: 'Pegangan', count: peganganCount },
+                {
+                  id: 'bukan',
+                  label: 'Bukan Pegangan',
+                  count: nonPeganganCount,
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`pegangan-filter-btn ${
+                    peganganFilter === opt.id ? 'active' : ''
+                  }`}
+                  aria-pressed={peganganFilter === opt.id}
+                  onClick={() => setPeganganFilter(opt.id)}
+                >
+                  <span>{opt.label}</span>
+                  <span className="pegangan-filter-count num">{opt.count}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="field">
+              <input
+                type="search"
+                placeholder="Cari nama, kode, grup, atau barcode item..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label="Cari item"
+              />
+            </div>
           </div>
         )}
 
@@ -1424,12 +1937,17 @@ export default function ItemTab({
           <div className="card empty-state">
             <p className="empty-title">Item nggak ketemu</p>
             <p className="muted-text">
-              Coba kata kunci lain buat nyari barangnya.
+              {peganganFilter !== 'semua' && !query
+                ? 'Belum ada item yang cocok dengan filter ini.'
+                : 'Coba ubah filter atau kata kunci lain buat nyari barangnya.'}
             </p>
           </div>
         ) : (
           <div className="stack-sm">
             {filteredItems.map((item) => {
+              const itemIsPegangan = isPegangan(item);
+              const isTogglingPegangan = Boolean(togglingPeganganIds[item.id]);
+              const peganganErr = peganganItemErrors[item.id] || '';
               const isEditing = editingId === item.id;
               const isConfirmingDelete = confirmDeleteId === item.id;
               const isDeleting = deletingId === item.id;
@@ -1443,12 +1961,23 @@ export default function ItemTab({
               );
 
               return (
-                <article key={item.id} className="card item-card">
+                <article
+                  key={item.id}
+                  className={`card item-card ${
+                    itemIsPegangan ? 'item-card-pegangan' : ''
+                  }`}
+                >
                   <div className="item-card-top">
                     <div className="item-identity">
                       <h3 className="item-name">{item.name}</h3>
-                      {(item.grup || item.code || item.barcode) && (
+                      {(itemIsPegangan ||
+                        item.grup ||
+                        item.code ||
+                        item.barcode) && (
                         <div className="item-meta-pills">
+                          {itemIsPegangan && (
+                            <span className="pegangan-pill">Pegangan</span>
+                          )}
                           {item.grup && (
                             <span className="grup-pill">{item.grup}</span>
                           )}
@@ -1496,14 +2025,35 @@ export default function ItemTab({
                     </div>
                   </div>
 
+                  {peganganErr && (
+                    <div className="alert alert-error" role="alert">
+                      {peganganErr}
+                    </div>
+                  )}
+
                   {isEditing ? (
                     <div className="inline-panel stack-sm">
-                      <p className="inline-panel-title">Edit Stok &amp; Grup Item</p>
+                      <p className="inline-panel-title">
+                        Edit Stok, Grup &amp; Pegangan
+                      </p>
                       {editError && (
                         <div className="alert alert-error" role="alert">
                           {editError}
                         </div>
                       )}
+                      <label
+                        className="checkbox-row"
+                        htmlFor={`edit-pegangan-${item.id}`}
+                      >
+                        <input
+                          id={`edit-pegangan-${item.id}`}
+                          type="checkbox"
+                          checked={editPegangan}
+                          onChange={(e) => setEditPegangan(e.target.checked)}
+                          disabled={savingEdit}
+                        />
+                        <span>Item pegangan</span>
+                      </label>
                       <div className="field">
                         <label htmlFor={`edit-grup-${item.id}`}>Grup</label>
                         <select
@@ -1665,6 +2215,24 @@ export default function ItemTab({
                     </div>
                   ) : (
                     <div className="stack-sm">
+                      {onSetItemPegangan && (
+                        <button
+                          type="button"
+                          className={`btn btn-block ${
+                            itemIsPegangan
+                              ? 'btn-pegangan-release'
+                              : 'btn-pegangan-mark'
+                          }`}
+                          onClick={() => handleToggleItemPegangan(item)}
+                          disabled={isTogglingPegangan}
+                        >
+                          {isTogglingPegangan
+                            ? 'Menyimpan...'
+                            : itemIsPegangan
+                              ? 'Lepas Pegangan'
+                              : 'Tandai Pegangan'}
+                        </button>
+                      )}
                       <div className="btn-row">
                         <button
                           type="button"

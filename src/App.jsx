@@ -11,6 +11,7 @@ import {
   normalizeJumlahGrup,
   parseGrupNomor,
 } from './lib/grup';
+import { getItemCekScope } from './lib/pegangan';
 import AuthPage from './components/AuthPage';
 import HariIniTab from './components/HariIniTab';
 import ItemTab from './components/ItemTab';
@@ -18,7 +19,7 @@ import TurunBarangTab from './components/TurunBarangTab';
 import RiwayatTab from './components/RiwayatTab';
 
 const ITEMS_SELECT =
-  'id, code, name, barcode, grup, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
+  'id, code, name, barcode, grup, pegangan, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
 
 const DEFAULT_SETTINGS = {
   jumlah_grup: DEFAULT_JUMLAH_GRUP,
@@ -176,8 +177,9 @@ export default function App() {
       }
     }
 
+    const scopeItems = getItemCekScope(items);
     let count = 0;
-    for (const item of items) {
+    for (const item of scopeItems) {
       if (checkedToday.has(item.id)) continue;
       const prior = latestPrior.get(item.id);
       if (
@@ -346,6 +348,7 @@ export default function App() {
         code: payload.code,
         name: payload.name,
         grup: safeGrup,
+        pegangan: Boolean(payload.pegangan),
         sys_pkg: safeSysPkg,
         sys_frc: safeSysFrc,
         avail_pkg: safeAvailPkg,
@@ -379,6 +382,10 @@ export default function App() {
       updatePayload.grup = normalizeGrupCode(updates.grup);
     }
 
+    if ('pegangan' in updates) {
+      updatePayload.pegangan = Boolean(updates.pegangan);
+    }
+
     const { data, error } = await supabase
       .from('items')
       .update(updatePayload)
@@ -392,6 +399,125 @@ export default function App() {
 
     setItems((prev) => prev.map((it) => (it.id === itemId ? data : it)));
     return { data };
+  }
+
+  async function handleSetItemPegangan(itemId, pegangan) {
+    if (!supabase || !session) {
+      return { error: 'Koneksi Supabase belum siap.' };
+    }
+
+    const nextValue = Boolean(pegangan);
+    const { data, error } = await supabase
+      .from('items')
+      .update({ pegangan: nextValue })
+      .eq('id', itemId)
+      .select(ITEMS_SELECT)
+      .single();
+
+    if (error) {
+      return {
+        error: formatErrorID(
+          nextValue ? 'tandai item pegangan' : 'lepas tanda pegangan',
+          error
+        ),
+      };
+    }
+
+    setItems((prev) => prev.map((it) => (it.id === itemId ? data : it)));
+    return { data };
+  }
+
+  async function handleBulkSetPegangan(itemIds = [], pegangan = true) {
+    const uniqueIds = Array.from(
+      new Set(
+        (Array.isArray(itemIds) ? itemIds : []).filter(
+          (id) => id !== null && id !== undefined && id !== ''
+        )
+      )
+    );
+
+    if (!supabase || !session) {
+      return {
+        updatedCount: 0,
+        failedCount: uniqueIds.length,
+        errors: ['Koneksi Supabase belum siap.'],
+      };
+    }
+
+    if (uniqueIds.length === 0) {
+      return {
+        updatedCount: 0,
+        failedCount: 0,
+        errors: [],
+      };
+    }
+
+    const nextValue = Boolean(pegangan);
+    const CHUNK_SIZE = 100;
+    const updatedMap = new Map();
+    const errors = [];
+    let updatedCount = 0;
+    let failedCount = 0;
+
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const ids = uniqueIds.slice(i, i + CHUNK_SIZE);
+      try {
+        const { data, error } = await supabase
+          .from('items')
+          .update({ pegangan: nextValue })
+          .in('id', ids)
+          .select(ITEMS_SELECT);
+
+        if (error) {
+          failedCount += ids.length;
+          errors.push(
+            formatErrorID(
+              nextValue
+                ? `tandai ${ids.length} item pegangan`
+                : `lepas ${ids.length} item pegangan`,
+              error
+            )
+          );
+        } else if (Array.isArray(data)) {
+          updatedCount += data.length;
+          for (const row of data) {
+            updatedMap.set(row.id, row);
+          }
+          if (data.length < ids.length) {
+            const missing = ids.length - data.length;
+            failedCount += missing;
+            errors.push(
+              `${missing} item tidak ditemukan atau tidak berubah di server.`
+            );
+          }
+        } else {
+          failedCount += ids.length;
+          errors.push(
+            `Gagal memperbarui ${ids.length} item: respons server kosong.`
+          );
+        }
+      } catch (err) {
+        failedCount += ids.length;
+        errors.push(
+          formatErrorID(
+            nextValue
+              ? `tandai ${ids.length} item pegangan`
+              : `lepas ${ids.length} item pegangan`,
+            err
+          )
+        );
+      }
+    }
+
+    if (updatedMap.size > 0) {
+      setItems((prev) => prev.map((it) => updatedMap.get(it.id) || it));
+    }
+
+    return {
+      updatedCount,
+      failedCount,
+      errors,
+    };
   }
 
   async function handleLinkBarcode(itemId, barcode) {
@@ -796,6 +922,8 @@ export default function App() {
             onLinkBarcode={handleLinkBarcode}
             onSaveSettings={handleSaveSettings}
             onBagiGrup={handleBagiGrup}
+            onSetItemPegangan={handleSetItemPegangan}
+            onBulkSetPegangan={handleBulkSetPegangan}
           />
         )}
 
