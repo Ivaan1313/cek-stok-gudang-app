@@ -904,26 +904,33 @@ export default function App() {
     return { data };
   }
 
-  async function handleAddTurunBarang(payload) {
+  async function handleAddTurunBarangBatch(payloads = []) {
+    if (!Array.isArray(payloads) || payloads.length === 0) {
+      return { error: 'Daftar item turun barang masih kosong.' };
+    }
+
+    const rows = payloads.map((payload) => ({
+      item_name: payload.item_name,
+      qty_pkg: payload.qty_pkg,
+      qty_frc: payload.qty_frc,
+      sender: payload.sender,
+      ls_number: payload.ls_number,
+      note_date: payload.note_date,
+    }));
+
     const { data, error } = await supabase
       .from('turun_barang')
-      .insert({
-        item_name: payload.item_name,
-        qty_pkg: payload.qty_pkg,
-        qty_frc: payload.qty_frc,
-        sender: payload.sender,
-        ls_number: payload.ls_number,
-        note_date: payload.note_date,
-      })
-      .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date')
-      .single();
+      .insert(rows)
+      .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date');
 
     if (error) {
       return { error: formatErrorID('simpan catatan turun barang', error) };
     }
 
+    const inserted = Array.isArray(data) ? data : data ? [data] : [];
+
     setTurunBarang((prev) => {
-      const next = [data, ...prev];
+      const next = [...inserted, ...prev];
       next.sort((a, b) => {
         const da = String(a.note_date || '').slice(0, 10);
         const db = String(b.note_date || '').slice(0, 10);
@@ -932,7 +939,7 @@ export default function App() {
       });
       return next;
     });
-    return { data };
+    return { data: inserted };
   }
 
   async function handleDeleteTurunBarang(noteId) {
@@ -1064,7 +1071,7 @@ export default function App() {
             notes={turunBarang}
             today={today}
             loading={dataLoading}
-            onAddNote={handleAddTurunBarang}
+            onAddNotes={handleAddTurunBarangBatch}
             onDeleteNote={handleDeleteTurunBarang}
             onLinkBarcode={handleLinkBarcode}
           />
