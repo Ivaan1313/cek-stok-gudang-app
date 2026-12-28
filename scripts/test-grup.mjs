@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import {
+  GRUP_RBT,
+  awalMingguSenin,
   bagiGrup,
   grupHariKerjaBerikutnya,
   hitungGrupHariIni,
   isAkhirPekan,
+  isMingguKerjaSama,
+  isRbtGrup,
+  isSenin,
   isTertinggal,
+  normalizeGrupCode,
   selisihHariKalender,
   selisihHariKerja,
 } from '../src/lib/grup.js';
@@ -158,6 +164,59 @@ function countByGrup(assignments) {
   assert.equal(isTertinggal('2026-12-24', '2027-01-01'), true);
   assert.equal(isTertinggal('2026-12-14', today, 14), false); // tepat 14 hari
   assert.equal(isTertinggal('2026-12-13', today, 14), true); // 15 hari
+}
+
+// 9. Uji grup khusus RBT: normalizeGrupCode, isRbtGrup, kalender Senin/minggu, bagiGrup tidak mengubah RBT
+{
+  assert.equal(normalizeGrupCode('RBT'), GRUP_RBT);
+  assert.equal(normalizeGrupCode('rbt'), 'RBT');
+  assert.equal(normalizeGrupCode('  rbt  '), 'RBT');
+  assert.equal(normalizeGrupCode('g1'), 'G1');
+  assert.equal(normalizeGrupCode('7'), 'G7');
+  assert.equal(normalizeGrupCode('G8'), null);
+  assert.equal(normalizeGrupCode(''), null);
+  assert.equal(normalizeGrupCode(null), null);
+
+  assert.equal(isRbtGrup('RBT'), true);
+  assert.equal(isRbtGrup('rbt'), true);
+  assert.equal(isRbtGrup('G1'), false);
+  assert.equal(isRbtGrup(null), false);
+
+  assert.equal(isSenin('2026-12-28'), true);
+  assert.equal(isSenin('2026-12-29'), false);
+  assert.equal(isSenin('2027-01-04'), true);
+  assert.equal(awalMingguSenin('2026-12-28'), '2026-12-28');
+  assert.equal(awalMingguSenin('2027-01-01'), '2026-12-28');
+  assert.equal(awalMingguSenin('2027-01-04'), '2027-01-04');
+  assert.equal(isMingguKerjaSama('2026-12-28', '2026-12-29'), true);
+  assert.equal(isMingguKerjaSama('2026-12-28', '2027-01-01'), true);
+  assert.equal(isMingguKerjaSama('2026-12-28', '2027-01-04'), false);
+  assert.equal(isMingguKerjaSama('2026-12-28', '2027-01-05'), false);
+
+  const mixedWithRbt = [
+    { id: 'r1', code: 'SKU-001', name: 'Barang RBT A', grup: 'RBT' },
+    { id: 'a1', code: 'SKU-002', name: 'Barang Biasa 1', grup: 'G3' },
+    { id: 'r2', code: 'SKU-003', name: 'Barang RBT B', grup: 'rbt' },
+    { id: 'a2', code: 'SKU-004', name: 'Barang Biasa 2', grup: null },
+    { id: 'a3', code: 'SKU-005', name: 'Barang Biasa 3', grup: 'G1' },
+    { id: 'a4', code: 'SKU-006', name: 'Barang Biasa 4', grup: 'G2' },
+  ];
+  const res = bagiGrup(mixedWithRbt, 2);
+  assert.equal(res.length, 4);
+  assert.deepEqual(
+    res.map((r) => r.item.id),
+    ['a1', 'a2', 'a3', 'a4']
+  );
+  assert.deepEqual(countByGrup(res), { G1: 2, G2: 2 });
+  // Pastikan item RBT asli tetap tidak diubah
+  assert.equal(mixedWithRbt[0].grup, 'RBT');
+  assert.equal(mixedWithRbt[2].grup, 'rbt');
+
+  // Jika semua item RBT -> tidak ada assignment
+  assert.deepEqual(
+    bagiGrup([{ id: 'r1', code: 'SKU-001', name: 'RBT Saja', grup: 'RBT' }], 3),
+    []
+  );
 }
 
 console.log('Semua uji grup cek bergilir lolos!');

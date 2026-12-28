@@ -13,22 +13,23 @@ import {
   grupHariKerjaBerikutnya,
   hitungGrupHariIni,
   isAkhirPekan,
-  isTertinggal,
+  isRbtGrup,
   normalizeJumlahGrup,
   parseGrupNomor,
-  selisihHariKalender,
 } from '../lib/grup';
 import {
   getItemCekScope,
   isModePegangan,
   isPegangan,
 } from '../lib/pegangan';
+import { buildWajibSignature, hitungDaftarWajib } from '../lib/wajib';
 import BarcodeScanner from './BarcodeScanner';
 
 function CheckItemCard({
   item,
   todayCheck,
   priorInfo,
+  sisaInfo,
   tertinggalInfo,
   isOutside,
   onSave,
@@ -119,9 +120,11 @@ function CheckItemCard({
           ? 'check-card-priority'
           : todayCheck
             ? 'check-card-done'
-            : tertinggalInfo
-              ? 'check-card-tertinggal'
-              : ''
+            : sisaInfo
+              ? 'check-card-sisa'
+              : tertinggalInfo
+                ? 'check-card-tertinggal'
+                : ''
       } ${isScanHighlighted ? 'check-card-scan-highlight' : ''}`}
     >
       {isScanHighlighted && scanHighlightMeta && (
@@ -159,7 +162,15 @@ function CheckItemCard({
               {itemIsPegangan && (
                 <span className="pegangan-pill">Pegangan</span>
               )}
-              {item.grup && <span className="grup-pill">{item.grup}</span>}
+              {item.grup && (
+                <span
+                  className={`grup-pill ${
+                    isRbtGrup(item.grup) ? 'grup-pill-rbt' : ''
+                  }`}
+                >
+                  {item.grup}
+                </span>
+              )}
               {item.code && <span className="code-pill">{item.code}</span>}
               {item.barcode && (
                 <span className="barcode-pill num">BC: {item.barcode}</span>
@@ -180,6 +191,7 @@ function CheckItemCard({
             </>
           ) : (
             <>
+              {sisaInfo && <span className="badge badge-sisa">Sisa</span>}
               {tertinggalInfo && (
                 <span className="badge badge-tertinggal">Tertinggal</span>
               )}
@@ -204,6 +216,23 @@ function CheckItemCard({
             vs Fisik {priorInfo.check.phys_pkg}/{priorInfo.check.phys_frc}{' '}
             (PKG/FRC)
           </div>
+        </div>
+      )}
+
+      {sisaInfo && !todayCheck && (
+        <div className="sisa-callout">
+          <strong>
+            {sisaInfo.isRbt
+              ? 'Sisa RBT belum kecek'
+              : 'Sisa daftar wajib belum kecek'}
+          </strong>
+          {sisaInfo.tanggal && (
+            <>
+              {' '}
+              sejak <span className="num">{formatDateID(sisaInfo.tanggal)}</span>
+            </>
+          )}
+          .
         </div>
       )}
 
@@ -335,9 +364,11 @@ function CheckItemCard({
 export default function HariIniTab({
   items,
   checks,
+  wajibRows = [],
   today,
   settings,
   loading,
+  onRecordWajibHariIni,
   onUpsertCheck,
   onLinkBarcode,
   onGoToItems,
@@ -350,17 +381,13 @@ export default function HariIniTab({
   const [highlightedItemId, setHighlightedItemId] = useState(null);
   const [pendingJump, setPendingJump] = useState(null);
   const highlightTimerRef = useRef(null);
+  const lastRecordedSigRef = useRef('');
 
   const modePegangan = useMemo(() => isModePegangan(items), [items]);
   const scopeItems = useMemo(() => getItemCekScope(items), [items]);
   const nonScopeItems = useMemo(
     () => (modePegangan ? items.filter((it) => !isPegangan(it)) : []),
     [items, modePegangan]
-  );
-
-  const hasGroupedItems = useMemo(
-    () => scopeItems.some((it) => Boolean(it.grup)),
-    [scopeItems]
   );
 
   const jumlahGrup = normalizeJumlahGrup(
@@ -458,184 +485,34 @@ export default function HariIniTab({
     setPendingJump({ itemId: item.id, seq: Date.now() });
   }
 
-  const categorized = useMemo(() => {
-    const todayMap = new Map();
-    const latestPriorMap = new Map();
+  const categorized = useMemo(
+    () =>
+      hitungDaftarWajib({
+        scopeItems,
+        nonScopeItems,
+        checks,
+        wajibRows,
+        today,
+        grupHariIni,
+        batasTertinggal: DEFAULT_BATAS_TERTINGGAL,
+      }),
+    [scopeItems, nonScopeItems, checks, wajibRows, today, grupHariIni]
+  );
 
-    for (const chk of checks) {
-      const dateStr = String(chk.check_date || '').slice(0, 10);
-      if (dateStr === today) {
-        todayMap.set(chk.item_id, chk);
-      } else if (dateStr < today) {
-        const existing = latestPriorMap.get(chk.item_id);
-        if (!existing || dateStr > String(existing.check_date).slice(0, 10)) {
-          latestPriorMap.set(chk.item_id, chk);
-        }
-      }
-    }
+  const hasGroupedItems = categorized.hasGroupedItems;
 
-    // Mode tanpa grup: tampilkan semua item dalam cakupan cek (pegangan atau semua item mode lama)
-    if (!hasGroupedItems) {
-      const priorities = [];
-      const regulars = [];
-      const outsides = [];
-      let doneCount = 0;
-      let extraCheckedCount = 0;
+  const wajibSignature = useMemo(
+    () => buildWajibSignature(today, categorized.rowsToRecord),
+    [today, categorized.rowsToRecord]
+  );
 
-      for (const item of scopeItems) {
-        const todayChk = todayMap.get(item.id) || null;
-        if (todayChk) {
-          doneCount += 1;
-          regulars.push({ item, todayCheck: todayChk });
-          continue;
-        }
-
-        const priorChk = latestPriorMap.get(item.id) || null;
-        if (priorChk) {
-          const priorStatus = getCheckStatus(
-            priorChk.phys_pkg,
-            priorChk.phys_frc,
-            priorChk.sys_pkg,
-            priorChk.sys_frc
-          );
-          if (priorStatus.hasDiff) {
-            priorities.push({
-              item,
-              priorInfo: { check: priorChk, status: priorStatus },
-            });
-            continue;
-          }
-        }
-
-        regulars.push({ item, todayCheck: null });
-      }
-
-      // Item bukan pegangan saat mode pegangan aktif -> di luar daftar, tidak masuk progres/wajib
-      for (const item of nonScopeItems) {
-        const todayChk = todayMap.get(item.id) || null;
-        if (todayChk) {
-          extraCheckedCount += 1;
-        }
-        outsides.push({ item, todayCheck: todayChk });
-      }
-
-      return {
-        todayChecksByItem: todayMap,
-        priorityList: priorities,
-        regularList: regulars,
-        todayGroupList: [],
-        tertinggalList: [],
-        checkedTodayList: [],
-        outsideList: outsides,
-        wajibTotal: scopeItems.length,
-        wajibCheckedCount: doneCount,
-        extraCheckedCount,
-      };
-    }
-
-    // Mode grup cek bergilir aktif (hanya cakupan cek: item pegangan atau semua item mode lama)
-    const priorities = [];
-    const todayGroups = [];
-    const tertinggals = [];
-    const checkedToday = [];
-    const outsides = [];
-    let wajibTotal = 0;
-    let wajibCheckedCount = 0;
-    let extraCheckedCount = 0;
-
-    for (const item of scopeItems) {
-      const todayChk = todayMap.get(item.id) || null;
-      const priorChk = latestPriorMap.get(item.id) || null;
-      const priorStatus = priorChk
-        ? getCheckStatus(
-            priorChk.phys_pkg,
-            priorChk.phys_frc,
-            priorChk.sys_pkg,
-            priorChk.sys_frc
-          )
-        : null;
-
-      const isPriority = Boolean(priorStatus?.hasDiff);
-      const isTodayGroup = Boolean(grupHariIni) && item.grup === grupHariIni;
-
-      let tertinggalInfo = null;
-      if (!isPriority && !isTodayGroup) {
-        if (priorChk) {
-          const lastDate = String(priorChk.check_date || '').slice(0, 10);
-          if (isTertinggal(lastDate, today, DEFAULT_BATAS_TERTINGGAL)) {
-            tertinggalInfo = {
-              neverChecked: false,
-              lastDate,
-              daysAgo: selisihHariKalender(lastDate, today),
-            };
-          }
-        } else if (item.created_at) {
-          const createdDate = String(item.created_at).slice(0, 10);
-          if (isTertinggal(createdDate, today, DEFAULT_BATAS_TERTINGGAL)) {
-            tertinggalInfo = {
-              neverChecked: true,
-              lastDate: null,
-              createdDate,
-              daysAgo: selisihHariKalender(createdDate, today),
-            };
-          }
-        }
-      }
-
-      const isMandatory = isPriority || isTodayGroup || Boolean(tertinggalInfo);
-
-      if (isMandatory) {
-        wajibTotal += 1;
-        if (todayChk) wajibCheckedCount += 1;
-      } else if (todayChk) {
-        extraCheckedCount += 1;
-      }
-
-      if (todayChk) {
-        checkedToday.push({
-          item,
-          todayCheck: todayChk,
-          isOutside: !isMandatory,
-        });
-        continue;
-      }
-
-      if (isPriority) {
-        priorities.push({
-          item,
-          priorInfo: { check: priorChk, status: priorStatus },
-        });
-      } else if (isTodayGroup) {
-        todayGroups.push({ item });
-      } else if (tertinggalInfo) {
-        tertinggals.push({ item, tertinggalInfo });
-      } else {
-        outsides.push({ item, todayCheck: null });
-      }
-    }
-
-    // Item bukan pegangan saat mode pegangan aktif -> selalu di luar daftar, tidak masuk wajib/progres
-    for (const item of nonScopeItems) {
-      const todayChk = todayMap.get(item.id) || null;
-      if (todayChk) {
-        extraCheckedCount += 1;
-      }
-      outsides.push({ item, todayCheck: todayChk });
-    }
-
-    return {
-      todayChecksByItem: todayMap,
-      priorityList: priorities,
-      regularList: [],
-      todayGroupList: todayGroups,
-      tertinggalList: tertinggals,
-      checkedTodayList: checkedToday,
-      outsideList: outsides,
-      wajibTotal,
-      wajibCheckedCount,
-      extraCheckedCount,
-    };
-  }, [scopeItems, nonScopeItems, checks, today, hasGroupedItems, grupHariIni]);
+  useEffect(() => {
+    if (loading || !onRecordWajibHariIni) return;
+    if (categorized.rowsToRecord.length === 0) return;
+    if (lastRecordedSigRef.current === wajibSignature) return;
+    lastRecordedSigRef.current = wajibSignature;
+    onRecordWajibHariIni(categorized.rowsToRecord);
+  }, [loading, onRecordWajibHariIni, categorized.rowsToRecord, wajibSignature]);
 
   async function handleSaveCheck(item, physPkg, physFrc) {
     const res = await onUpsertCheck(item, today, physPkg, physFrc);
@@ -696,6 +573,9 @@ export default function HariIniTab({
   const visiblePriorities = categorized.priorityList.filter((entry) =>
     matchesQuery(entry.item)
   );
+  const visibleSisa = categorized.sisaList.filter((entry) =>
+    matchesQuery(entry.item)
+  );
   const visibleRegulars = categorized.regularList.filter((entry) =>
     matchesQuery(entry.item)
   );
@@ -731,10 +611,15 @@ export default function HariIniTab({
   const totalVisibleInGroupedMode =
     (showPinnedScanned ? 1 : 0) +
     visiblePriorities.length +
+    visibleSisa.length +
     visibleTodayGroup.length +
     visibleTertinggal.length +
     visibleCheckedToday.length +
     visibleOutside.length;
+
+  const showMondayRbtLabel =
+    categorized.isMonday &&
+    (categorized.todayGroupHasRbt || categorized.hasRbtInScope);
 
   return (
     <div className="stack-lg">
@@ -768,11 +653,18 @@ export default function HariIniTab({
             }`}
           >
             {akhirPekan ? (
-              <span>
-                Hari ini libur (akhir pekan) — grup hari kerja berikutnya{' '}
-                <strong>{nextWorkday?.grup || 'G1'}</strong>
-                {nextWorkday?.tanggal && (
-                  <> ({formatDateID(nextWorkday.tanggal)})</>
+              <span className="grup-today-banner-row">
+                <span>
+                  Hari ini libur (akhir pekan) — grup hari kerja berikutnya{' '}
+                  <strong>{nextWorkday?.grup || 'G1'}</strong>
+                  {nextWorkday?.tanggal && (
+                    <> ({formatDateID(nextWorkday.tanggal)})</>
+                  )}
+                </span>
+                {categorized.sisaRbtCount > 0 && (
+                  <span className="grup-banner-sisa-rbt">
+                    · {categorized.sisaRbtCount} sisa RBT
+                  </span>
                 )}
               </span>
             ) : (
@@ -781,6 +673,16 @@ export default function HariIniTab({
                 <span className="grup-pill grup-pill-lg">
                   {grupHariIni || 'G1'}
                 </span>
+                {showMondayRbtLabel && (
+                  <span className="grup-pill grup-pill-lg grup-pill-rbt-lg">
+                    + RBT
+                  </span>
+                )}
+                {categorized.sisaRbtCount > 0 && (
+                  <span className="grup-banner-sisa-rbt">
+                    · {categorized.sisaRbtCount} sisa RBT
+                  </span>
+                )}
               </span>
             )}
           </div>
@@ -1086,11 +988,46 @@ export default function HariIniTab({
             </>
           ) : (
             <>
+              {visibleSisa.length > 0 && (
+                <section className="sisa-section stack-sm">
+                  <div className="section-head">
+                    <h3 className="section-title sisa-heading">
+                      Sisa belum kecek ({visibleSisa.length})
+                    </h3>
+                  </div>
+                  <p className="muted-text">
+                    Item dari daftar wajib hari sebelumnya yang belum sempat
+                    dicek (termasuk sisa RBT minggu ini). Bakal tetap muncul di
+                    sini sampai selesai dicek.
+                  </p>
+                  <div className="stack-sm">
+                    {visibleSisa.map(({ item, sisaInfo }) => (
+                      <CheckItemCard
+                        key={item.id}
+                        item={item}
+                        todayCheck={null}
+                        priorInfo={null}
+                        sisaInfo={sisaInfo}
+                        tertinggalInfo={null}
+                        isOutside={false}
+                        onSave={handleSaveCheck}
+                        isScanHighlighted={highlightedItemId === item.id}
+                        scanHighlightMeta={
+                          scanFeedback?.itemId === item.id ? scanFeedback : null
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {visibleTodayGroup.length > 0 && (
                 <section className="stack-sm">
                   <div className="section-head">
                     <h3 className="section-title">
-                      Grup Hari Ini: {grupHariIni} ({visibleTodayGroup.length})
+                      Grup Hari Ini: {grupHariIni}
+                      {showMondayRbtLabel ? ' + RBT' : ''} (
+                      {visibleTodayGroup.length})
                     </h3>
                   </div>
                   <div className="stack-sm">
@@ -1100,6 +1037,7 @@ export default function HariIniTab({
                         item={item}
                         todayCheck={null}
                         priorInfo={null}
+                        sisaInfo={null}
                         tertinggalInfo={null}
                         isOutside={false}
                         onSave={handleSaveCheck}
@@ -1188,6 +1126,7 @@ export default function HariIniTab({
               {query.length === 0 &&
                 !showPinnedScanned &&
                 visiblePriorities.length === 0 &&
+                visibleSisa.length === 0 &&
                 visibleTodayGroup.length === 0 &&
                 visibleTertinggal.length === 0 &&
                 visibleCheckedToday.length === 0 && (
@@ -1202,7 +1141,7 @@ export default function HariIniTab({
                     <p className="muted-text">
                       {akhirPekan
                         ? `Daftar grup tidak wajib di akhir pekan. Kamu tetap bisa scan barcode, cari item, atau buka semua item di bawah.`
-                        : `Belum ada item di grup ${grupHariIni} dan tidak ada item prioritas atau tertinggal.`}
+                        : `Belum ada item di grup ${grupHariIni}${showMondayRbtLabel ? ' / RBT' : ''} dan tidak ada item prioritas, sisa, atau tertinggal.`}
                     </p>
                   </div>
                 )}

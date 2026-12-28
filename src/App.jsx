@@ -1,17 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import {
-  formatErrorID,
-  getCheckStatus,
-  getTodayDateStr,
-} from './lib/format';
+import { formatErrorID, getTodayDateStr } from './lib/format';
 import {
   DEFAULT_JUMLAH_GRUP,
+  hitungGrupHariIni,
   normalizeGrupCode,
   normalizeJumlahGrup,
   parseGrupNomor,
 } from './lib/grup';
 import { getItemCekScope } from './lib/pegangan';
+import { WAJIB_ALASAN_ALLOWED, hitungDaftarWajib } from './lib/wajib';
 import AuthPage from './components/AuthPage';
 import HariIniTab from './components/HariIniTab';
 import ItemTab from './components/ItemTab';
@@ -41,8 +39,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('hari_ini');
   const [items, setItems] = useState([]);
   const [checks, setChecks] = useState([]);
+  const [wajibRows, setWajibRows] = useState([]);
   const [turunBarang, setTurunBarang] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const wajibRowsRef = useRef([]);
+
+  useEffect(() => {
+    wajibRowsRef.current = wajibRows;
+  }, [wajibRows]);
 
   const [dataLoading, setDataLoading] = useState(false);
   const [globalError, setGlobalError] = useState('');
@@ -73,6 +77,8 @@ export default function App() {
       if (!nextSession) {
         setItems([]);
         setChecks([]);
+        setWajibRows([]);
+        wajibRowsRef.current = [];
         setTurunBarang([]);
         setSettings(DEFAULT_SETTINGS);
         setGlobalError('');
@@ -92,27 +98,38 @@ export default function App() {
     setGlobalError('');
 
     try {
-      const [itemsRes, checksRes, turunRes, settingsRes] = await Promise.all([
-        supabase
-          .from('items')
-          .select(ITEMS_SELECT)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('checks')
-          .select('id, item_id, check_date, phys_pkg, phys_frc, sys_pkg, sys_frc')
-          .order('check_date', { ascending: false })
-          .order('id', { ascending: false }),
-        supabase
-          .from('turun_barang')
-          .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date')
-          .order('note_date', { ascending: false })
-          .order('id', { ascending: false }),
-        supabase
-          .from('user_settings')
-          .select('jumlah_grup, anchor_date, anchor_grup, updated_at')
-          .eq('user_id', session.user.id)
-          .maybeSingle(),
-      ]);
+      const wajibPromise = supabase
+        .from('cek_wajib')
+        .select('id, item_id, tanggal, alasan')
+        .eq('user_id', session.user.id)
+        .order('tanggal', { ascending: false })
+        .limit(2000)
+        .then((res) => res)
+        .catch((err) => ({ data: null, error: err }));
+
+      const [itemsRes, checksRes, turunRes, settingsRes, wajibRes] =
+        await Promise.all([
+          supabase
+            .from('items')
+            .select(ITEMS_SELECT)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('checks')
+            .select('id, item_id, check_date, phys_pkg, phys_frc, sys_pkg, sys_frc')
+            .order('check_date', { ascending: false })
+            .order('id', { ascending: false }),
+          supabase
+            .from('turun_barang')
+            .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date')
+            .order('note_date', { ascending: false })
+            .order('id', { ascending: false }),
+          supabase
+            .from('user_settings')
+            .select('jumlah_grup, anchor_date, anchor_grup, updated_at')
+            .eq('user_id', session.user.id)
+            .maybeSingle(),
+          wajibPromise,
+        ]);
 
       const firstError =
         itemsRes.error || checksRes.error || turunRes.error || settingsRes.error;
@@ -123,6 +140,15 @@ export default function App() {
       if (itemsRes.data) setItems(itemsRes.data);
       if (checksRes.data) setChecks(checksRes.data);
       if (turunRes.data) setTurunBarang(turunRes.data);
+      if (!wajibRes.error && Array.isArray(wajibRes.data)) {
+        setWajibRows(wajibRes.data);
+      } else if (wajibRes.error) {
+        console.warn(
+          'Tabel cek_wajib belum tersedia atau gagal dimuat:',
+          wajibRes.error?.message || wajibRes.error
+        );
+        setWajibRows([]);
+      }
       if (settingsRes.data) {
         const safeJumlah = normalizeJumlahGrup(settingsRes.data.jumlah_grup);
         const safeAnchorGrup = Math.min(
@@ -160,42 +186,144 @@ export default function App() {
     return map;
   }, [items]);
 
-  // Hitung jumlah item prioritas buat badge di tab Hari Ini
+  // Hitung jumlah item prioritas selisih + sisa belum kecek buat badge di tab Hari Ini
   const priorityCount = useMemo(() => {
-    const checkedToday = new Set();
-    const latestPrior = new Map();
-
-    for (const chk of checks) {
-      const dateStr = String(chk.check_date || '').slice(0, 10);
-      if (dateStr === today) {
-        checkedToday.add(chk.item_id);
-      } else if (dateStr < today) {
-        const existing = latestPrior.get(chk.item_id);
-        if (!existing || dateStr > String(existing.check_date).slice(0, 10)) {
-          latestPrior.set(chk.item_id, chk);
-        }
-      }
-    }
-
     const scopeItems = getItemCekScope(items);
-    let count = 0;
-    for (const item of scopeItems) {
-      if (checkedToday.has(item.id)) continue;
-      const prior = latestPrior.get(item.id);
-      if (
-        prior &&
-        getCheckStatus(
-          prior.phys_pkg,
-          prior.phys_frc,
-          prior.sys_pkg,
-          prior.sys_frc
-        ).hasDiff
-      ) {
-        count += 1;
+    const jumlahGrup = normalizeJumlahGrup(
+      settings?.jumlah_grup ?? DEFAULT_JUMLAH_GRUP
+    );
+    const anchorGrup = Math.min(
+      jumlahGrup,
+      Math.max(1, parseGrupNomor(settings?.anchor_grup, 1))
+    );
+    const grupHariIni = hitungGrupHariIni(
+      today,
+      settings?.anchor_date || null,
+      anchorGrup,
+      jumlahGrup
+    );
+
+    return hitungDaftarWajib({
+      scopeItems,
+      checks,
+      wajibRows,
+      today,
+      grupHariIni,
+    }).badgePriorityCount;
+  }, [items, checks, wajibRows, today, settings]);
+
+  const catatWajibHariIni = useCallback(
+    async (rows = []) => {
+      if (!supabase || !session || !Array.isArray(rows) || rows.length === 0) {
+        return { data: [], skipped: true };
       }
-    }
-    return count;
-  }, [items, checks, today]);
+
+      const existingKeys = new Set();
+      for (const row of wajibRowsRef.current) {
+        const key = `${row.item_id}|${String(row.tanggal || '').slice(0, 10)}|${String(row.alasan || '').trim().toLowerCase()}`;
+        existingKeys.add(key);
+      }
+
+      const seenIncoming = new Set();
+      const pendingRows = [];
+      for (const raw of rows) {
+        if (!raw || !raw.item_id) continue;
+        const tanggal = String(raw.tanggal || '').trim().slice(0, 10);
+        const alasan = String(raw.alasan || '').trim().toLowerCase();
+        if (!tanggal || !WAJIB_ALASAN_ALLOWED.has(alasan)) continue;
+        const key = `${raw.item_id}|${tanggal}|${alasan}`;
+        if (seenIncoming.has(key) || existingKeys.has(key)) continue;
+        seenIncoming.add(key);
+        pendingRows.push({
+          user_id: session.user.id,
+          item_id: raw.item_id,
+          tanggal,
+          alasan,
+        });
+      }
+
+      if (pendingRows.length === 0) {
+        return { data: [], skipped: true };
+      }
+
+      const CHUNK_SIZE = 200;
+      const mergedIncoming = [];
+
+      try {
+        for (let i = 0; i < pendingRows.length; i += CHUNK_SIZE) {
+          const chunk = pendingRows.slice(i, i + CHUNK_SIZE);
+          const { data, error } = await supabase
+            .from('cek_wajib')
+            .upsert(chunk, {
+              onConflict: 'user_id,item_id,tanggal,alasan',
+              ignoreDuplicates: true,
+            })
+            .select('id, item_id, tanggal, alasan');
+
+          if (error) {
+            console.warn(
+              'Gagal mencatat cek_wajib hari ini:',
+              error?.message || error
+            );
+            return { error };
+          }
+
+          const returnedByKey = new Map();
+          if (Array.isArray(data)) {
+            for (const row of data) {
+              const key = `${row.item_id}|${String(row.tanggal || '').slice(0, 10)}|${String(row.alasan || '').trim().toLowerCase()}`;
+              returnedByKey.set(key, row);
+            }
+          }
+
+          for (const item of chunk) {
+            const key = `${item.item_id}|${item.tanggal}|${item.alasan}`;
+            const saved = returnedByKey.get(key);
+            if (saved) {
+              mergedIncoming.push(saved);
+            } else {
+              mergedIncoming.push({
+                id: `local-${key}`,
+                item_id: item.item_id,
+                tanggal: item.tanggal,
+                alasan: item.alasan,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Gagal mencatat cek_wajib hari ini:', err?.message || err);
+        return { error: err };
+      }
+
+      if (mergedIncoming.length > 0) {
+        setWajibRows((prev) => {
+          const byKey = new Map();
+          for (const row of prev) {
+            const key = `${row.item_id}|${String(row.tanggal || '').slice(0, 10)}|${String(row.alasan || '').trim().toLowerCase()}`;
+            byKey.set(key, row);
+          }
+          for (const row of mergedIncoming) {
+            const key = `${row.item_id}|${String(row.tanggal || '').slice(0, 10)}|${String(row.alasan || '').trim().toLowerCase()}`;
+            if (!byKey.has(key)) {
+              byKey.set(key, row);
+            }
+          }
+          const next = Array.from(byKey.values());
+          next.sort((a, b) => {
+            const da = String(a.tanggal || '').slice(0, 10);
+            const db = String(b.tanggal || '').slice(0, 10);
+            if (da !== db) return da < db ? 1 : -1;
+            return 0;
+          });
+          return next;
+        });
+      }
+
+      return { data: mergedIncoming };
+    },
+    [session]
+  );
 
   async function handleSignOut() {
     if (!supabase) return;
@@ -581,6 +709,7 @@ export default function App() {
 
     setItems((prev) => prev.filter((it) => it.id !== itemId));
     setChecks((prev) => prev.filter((chk) => chk.item_id !== itemId));
+    setWajibRows((prev) => prev.filter((row) => row.item_id !== itemId));
     return { ok: true };
   }
 
@@ -900,9 +1029,11 @@ export default function App() {
           <HariIniTab
             items={items}
             checks={checks}
+            wajibRows={wajibRows}
             today={today}
             settings={settings}
             loading={dataLoading}
+            onRecordWajibHariIni={catatWajibHariIni}
             onUpsertCheck={handleUpsertCheck}
             onLinkBarcode={handleLinkBarcode}
             onGoToItems={() => setActiveTab('item')}

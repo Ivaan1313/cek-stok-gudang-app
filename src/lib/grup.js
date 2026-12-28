@@ -2,6 +2,7 @@ export const MIN_JUMLAH_GRUP = 2;
 export const MAX_JUMLAH_GRUP = 7;
 export const DEFAULT_JUMLAH_GRUP = 3;
 export const DEFAULT_BATAS_TERTINGGAL = 7;
+export const GRUP_RBT = 'RBT';
 
 const MS_PER_DAY = 86400000;
 // 1970-01-05 adalah hari Senin (UTC day number = 4)
@@ -33,14 +34,22 @@ export function parseGrupNomor(value, fallback = 1) {
 }
 
 /**
- * Normalisasi nilai kolom items.grup menjadi 'G1'..'G7' atau null.
+ * Normalisasi nilai kolom items.grup menjadi 'G1'..'G7', 'RBT', atau null.
  */
 export function normalizeGrupCode(value) {
   if (value === null || value === undefined) return null;
   const trimmed = String(value).trim().toUpperCase();
   if (!trimmed) return null;
+  if (trimmed === GRUP_RBT) return GRUP_RBT;
   const match = /^G?([1-7])$/.exec(trimmed);
   return match ? `G${match[1]}` : null;
+}
+
+/**
+ * Cek apakah kode grup bernilai khusus 'RBT'.
+ */
+export function isRbtGrup(value) {
+  return normalizeGrupCode(value) === GRUP_RBT;
 }
 
 /**
@@ -99,6 +108,37 @@ export function isAkhirPekan(tanggalStr) {
 }
 
 /**
+ * Cek apakah tanggal 'YYYY-MM-DD' jatuh pada hari Senin (UTC).
+ */
+export function isSenin(tanggalStr) {
+  const dayNum = parseUtcDayNum(tanggalStr);
+  if (dayNum === null) return false;
+  return new Date(dayNum * MS_PER_DAY).getUTCDay() === 1;
+}
+
+/**
+ * Ambil tanggal hari Senin ('YYYY-MM-DD') dari minggu ISO (Senin..Minggu)
+ * yang memuat tanggalStr. Mengembalikan null bila tanggal tidak valid.
+ */
+export function awalMingguSenin(tanggalStr) {
+  const dayNum = parseUtcDayNum(tanggalStr);
+  if (dayNum === null) return null;
+  const offset = dayNum - MONDAY_EPOCH_DAY_NUM;
+  const rem = ((offset % 7) + 7) % 7; // 0=Sen, 1=Sel, ..., 6=Min
+  return formatUtcDayNum(dayNum - rem);
+}
+
+/**
+ * Cek apakah dua tanggal berada dalam minggu Senin-Minggu yang sama.
+ */
+export function isMingguKerjaSama(tanggalAStr, tanggalBStr) {
+  const mondayA = awalMingguSenin(tanggalAStr);
+  const mondayB = awalMingguSenin(tanggalBStr);
+  if (!mondayA || !mondayB) return false;
+  return mondayA === mondayB;
+}
+
+/**
  * Jumlah hari kerja (Senin-Jumat) kumulatif sejak Senin 1970-01-05 inklusif.
  */
 function cumulativeWeekdays(dayNum) {
@@ -132,7 +172,8 @@ export function selisihHariKalender(dariStr, sampaiStr) {
 }
 
 /**
- * Bagi daftar item secara rata berurutan ke G1..GN.
+ * Bagi daftar item non-RBT secara rata berurutan ke G1..GN.
+ * Item dengan grup 'RBT' tidak ikut dibagi dan tetap dipertahankan terpisah.
  * Urutan: berdasarkan code (item tanpa code di belakang), lalu name.
  * Ukuran grup berbeda maksimal 1, grup awal mendapat sisa.
  * Mengembalikan array { item, grup }.
@@ -140,9 +181,12 @@ export function selisihHariKalender(dariStr, sampaiStr) {
 export function bagiGrup(items, jumlahGrup = DEFAULT_JUMLAH_GRUP) {
   if (!Array.isArray(items) || items.length === 0) return [];
 
+  const eligible = items.filter((item) => !isRbtGrup(item?.grup));
+  if (eligible.length === 0) return [];
+
   const count = normalizeJumlahGrup(jumlahGrup);
 
-  const sorted = items
+  const sorted = eligible
     .map((item, index) => ({ item, index }))
     .sort((a, b) => {
       const codeA = String(a.item?.code ?? '').trim();

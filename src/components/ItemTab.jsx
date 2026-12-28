@@ -9,6 +9,7 @@ import {
 } from '../lib/format';
 import {
   DEFAULT_JUMLAH_GRUP,
+  GRUP_RBT,
   MAX_JUMLAH_GRUP,
   MIN_JUMLAH_GRUP,
   bagiGrup,
@@ -16,6 +17,9 @@ import {
   grupHariKerjaBerikutnya,
   hitungGrupHariIni,
   isAkhirPekan,
+  isRbtGrup,
+  isSenin,
+  normalizeGrupCode,
   normalizeJumlahGrup,
   parseGrupNomor,
 } from '../lib/grup';
@@ -154,9 +158,17 @@ export default function ItemTab({
   const nonPeganganCount = items.length - peganganCount;
   const modePegangan = useMemo(() => isModePegangan(items), [items]);
   const cekScopeItems = useMemo(() => getItemCekScope(items), [items]);
+  const rbtScopeCount = useMemo(
+    () => cekScopeItems.filter((it) => isRbtGrup(it.grup)).length,
+    [cekScopeItems]
+  );
+  const nonRbtScopeCount = cekScopeItems.length - rbtScopeCount;
 
   const scopeSignature = useMemo(
-    () => cekScopeItems.map((it) => it.id).join(','),
+    () =>
+      cekScopeItems
+        .map((it) => `${it.id}:${isRbtGrup(it.grup) ? 'R' : 'G'}`)
+        .join(','),
     [cekScopeItems]
   );
 
@@ -177,11 +189,15 @@ export default function ItemTab({
     for (const g of daftarGrup(safeJumlahGrupSetting)) {
       counts.set(g, 0);
     }
+    let rbtCount = 0;
     let unassignedCount = 0;
 
     for (const item of cekScopeItems) {
-      if (item.grup) {
-        counts.set(item.grup, (counts.get(item.grup) || 0) + 1);
+      const gCode = normalizeGrupCode(item.grup);
+      if (gCode === GRUP_RBT) {
+        rbtCount += 1;
+      } else if (gCode) {
+        counts.set(gCode, (counts.get(gCode) || 0) + 1);
       } else {
         unassignedCount += 1;
       }
@@ -191,11 +207,12 @@ export default function ItemTab({
       a[0].localeCompare(b[0], 'id', { numeric: true })
     );
 
-    return { entries, unassignedCount };
+    return { entries, rbtCount, unassignedCount };
   }, [cekScopeItems, safeJumlahGrupSetting]);
 
   // Grup hari ini menurut pengaturan tersimpan
   const todayIsWeekend = isAkhirPekan(effectiveToday);
+  const todayIsMonday = !todayIsWeekend && isSenin(effectiveToday);
   const todayGrupCurrent = useMemo(
     () =>
       hitungGrupHariIni(
@@ -247,13 +264,14 @@ export default function ItemTab({
   }, [grupPreview]);
 
   function handlePreviewBagiGrup() {
-    if (cekScopeItems.length === 0 || savingBagiGrup) return;
+    if (nonRbtScopeCount === 0 || savingBagiGrup) return;
     setBagiGrupError('');
     setBagiGrupResult(null);
     const assignments = bagiGrup(cekScopeItems, selectedJumlahGrup);
     setGrupPreview({
       jumlahGrup: selectedJumlahGrup,
       assignments,
+      rbtExcludedCount: rbtScopeCount,
     });
   }
 
@@ -716,7 +734,7 @@ export default function ItemTab({
     setEditFrc(String(item.sys_frc ?? 0));
     setEditAvailPkg(String(item.avail_pkg ?? 0));
     setEditAvailFrc(String(item.avail_frc ?? 0));
-    setEditGrup(item.grup || '');
+    setEditGrup(normalizeGrupCode(item.grup) || '');
     setEditPegangan(isPegangan(item));
   }
 
@@ -1390,16 +1408,16 @@ export default function ItemTab({
                 <strong className="num">{cekScopeItems.length}</strong> item
                 pegangan (dari total{' '}
                 <strong className="num">{items.length}</strong> item). Pembagian
-                grup hanya mengatur item pegangan dan tidak mengubah grup item
-                bukan pegangan.
+                grup hanya mengatur item pegangan non-RBT dan tidak mengubah
+                grup item bukan pegangan maupun item RBT.
               </>
             ) : (
               <>
                 Cakupan aktif: semua{' '}
                 <strong className="num">{cekScopeItems.length}</strong> item
-                (mode lama, karena belum ada item pegangan). Bagi item ke
-                beberapa grup supaya tiap hari kerja (Senin–Jumat) cukup cek 1
-                grup secara bergilir.
+                (mode lama, karena belum ada item pegangan). Bagi item non-RBT
+                ke beberapa grup supaya tiap hari kerja (Senin–Jumat) cukup cek
+                1 grup secara bergilir. Item RBT tetap RBT (khusus Senin).
               </>
             )}
           </p>
@@ -1425,6 +1443,11 @@ export default function ItemTab({
               <span className="grup-pill grup-pill-lg">
                 {todayGrupCurrent || 'G1'}
               </span>
+              {todayIsMonday && rbtScopeCount > 0 && (
+                <span className="grup-pill grup-pill-lg grup-pill-rbt-lg">
+                  + RBT
+                </span>
+              )}
               <span className="grup-status-sub">
                 {safeAnchorDateSetting
                   ? `Anchor: ${formatDateID(safeAnchorDateSetting)} = G${safeAnchorGrupSetting} (${safeJumlahGrupSetting} grup)`
@@ -1449,6 +1472,11 @@ export default function ItemTab({
                 <strong className="num">{count}</strong>
               </div>
             ))}
+            <div className="grup-summary-chip grup-summary-chip-rbt">
+              <span className="grup-pill grup-pill-rbt">RBT</span>
+              <span className="grup-chip-sub">Senin</span>
+              <strong className="num">{grupDistribution.rbtCount}</strong>
+            </div>
             <div className="grup-summary-chip grup-summary-chip-muted">
               <span>Belum ada grup</span>
               <strong className="num">{grupDistribution.unassignedCount}</strong>
@@ -1490,15 +1518,19 @@ export default function ItemTab({
             grupPreview ? 'btn-secondary' : 'btn-primary'
           }`}
           onClick={handlePreviewBagiGrup}
-          disabled={cekScopeItems.length === 0 || savingBagiGrup}
+          disabled={nonRbtScopeCount === 0 || savingBagiGrup}
         >
           {cekScopeItems.length === 0
             ? 'Tambah Item Dulu untuk Bagi Grup'
-            : grupPreview
-              ? `Buat Ulang Pratinjau (${selectedJumlahGrup} Grup)`
-              : modePegangan
-                ? `Bagi Grup Otomatis (${cekScopeItems.length} Item Pegangan)`
-                : 'Bagi Grup Otomatis'}
+            : nonRbtScopeCount === 0
+              ? 'Semua Item dalam Scope Berstatus RBT'
+              : grupPreview
+                ? `Buat Ulang Pratinjau (${selectedJumlahGrup} Grup)`
+                : modePegangan
+                  ? `Bagi Grup Otomatis (${nonRbtScopeCount} Item Pegangan${rbtScopeCount > 0 ? ' Non-RBT' : ''})`
+                  : rbtScopeCount > 0
+                    ? `Bagi Grup Otomatis (${nonRbtScopeCount} Item Non-RBT)`
+                    : 'Bagi Grup Otomatis'}
         </button>
 
         {bagiGrupError && (
@@ -1587,7 +1619,9 @@ export default function ItemTab({
                 Belum ada data yang berubah. Urutan mengikuti kode item lalu
                 nama item.
                 {modePegangan &&
-                  ' Grup item bukan pegangan tidak akan diubah.'}{' '}
+                  ' Grup item bukan pegangan tidak akan diubah.'}
+                {grupPreview.rbtExcludedCount > 0 &&
+                  ` ${grupPreview.rbtExcludedCount} item RBT tetap RBT dan tidak ikut dibagi.`}{' '}
                 Kalau disimpan, hari ini ditetapkan sebagai <strong>G1</strong>.
               </p>
             </div>
@@ -1773,6 +1807,7 @@ export default function ItemTab({
                   {gLabel}
                 </option>
               ))}
+              <option value={GRUP_RBT}>RBT (khusus Senin)</option>
             </select>
           </div>
 
@@ -1979,7 +2014,13 @@ export default function ItemTab({
                             <span className="pegangan-pill">Pegangan</span>
                           )}
                           {item.grup && (
-                            <span className="grup-pill">{item.grup}</span>
+                            <span
+                              className={`grup-pill ${
+                                isRbtGrup(item.grup) ? 'grup-pill-rbt' : ''
+                              }`}
+                            >
+                              {item.grup}
+                            </span>
                           )}
                           {item.code && (
                             <span className="code-pill">{item.code}</span>
@@ -2068,6 +2109,7 @@ export default function ItemTab({
                               {gLabel}
                             </option>
                           ))}
+                          <option value={GRUP_RBT}>RBT (khusus Senin)</option>
                         </select>
                       </div>
                       <div className="grid-2">
