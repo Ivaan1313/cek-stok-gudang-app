@@ -175,3 +175,55 @@ export function formatErrorID(action, err) {
   }
   return `Gagal ${action}: ${raw}`;
 }
+
+/**
+ * Ubah kode grup internal ('G1'..'G7', 'RBT', null) menjadi label jelas di UI.
+ */
+export function formatGrupLabel(grupCode) {
+  if (!grupCode) return 'Tanpa Grup';
+  const clean = String(grupCode).trim().toUpperCase();
+  if (!clean) return 'Tanpa Grup';
+  if (clean === 'RBT') return 'Grup RBT (Cek Senin)';
+  const match = /^G([1-7])$/.exec(clean);
+  if (match) return `Grup ${match[1]}`;
+  return clean;
+}
+
+/**
+ * Label grup ringkas namun tetap jelas (tanpa singkatan kriptik 'G1').
+ */
+export function formatGrupShort(grupCode) {
+  if (!grupCode) return 'Tanpa Grup';
+  const clean = String(grupCode).trim().toUpperCase();
+  if (!clean) return 'Tanpa Grup';
+  if (clean === 'RBT') return 'RBT (Senin)';
+  const match = /^G([1-7])$/.exec(clean);
+  if (match) return `Grup ${match[1]}`;
+  return clean;
+}
+
+/**
+ * Label status 1 kata untuk badge baris ringkas: Pas / Minus / Lebih / Selisih.
+ */
+export function getStatusShortLabel(status) {
+  if (!status) return 'Belum';
+  if (status.type === 'pas') return 'Pas';
+  if (status.type === 'minus') return 'Minus';
+  if (status.type === 'lebih') return 'Lebih';
+  return 'Selisih';
+}
+
+/**
+ * Format stempel waktu ISO menjadi tanggal + jam Indonesia, mis. "28 Des 2026, 14:05".
+ */
+export function formatTimestampID(isoString) {
+  if (!isoString) return '-';
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return String(isoString);
+  const year = dt.getFullYear();
+  const month = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  const hours = String(dt.getHours()).padStart(2, '0');
+  const minutes = String(dt.getMinutes()).padStart(2, '0');
+  return `${formatDateID(`${year}-${month}-${day}`)}, ${hours}:${minutes}`;
+}

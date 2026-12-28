@@ -824,7 +824,11 @@ export function buildLaporanPdfBytes(model) {
     tertinggalRows,
   } = model;
 
-  const periodText = `Periode: ${meta.startDateLabel} s.d. ${meta.endDateLabel}`;
+  const grupSuffix =
+    meta.grupFilter && meta.grupFilter !== 'ALL'
+      ? ` | Grup: ${meta.grupFilterLabel || meta.grupFilter}`
+      : '';
+  const periodText = `Periode: ${meta.startDateLabel} s.d. ${meta.endDateLabel}${grupSuffix}`;
   const doc = new PdfDocBuilder({
     headerTitle: meta.title,
     periodText,
@@ -847,7 +851,7 @@ export function buildLaporanPdfBytes(model) {
   doc.cursorY += 19;
 
   doc.drawText(
-    `Rentang Tanggal: ${meta.startDateLabel} s.d. ${meta.endDateLabel}`,
+    `Rentang Tanggal: ${meta.startDateLabel} s.d. ${meta.endDateLabel}${grupSuffix}`,
     MARGIN_X,
     doc.cursorY,
     {

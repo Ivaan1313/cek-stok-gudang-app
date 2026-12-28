@@ -1,15 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { formatErrorID } from '../lib/format';
-import InstallAppBanner from './InstallAppBanner';
+import { animateStaggerList } from '../lib/gsapMotion';
+import { LogoIcon } from './NavIcons';
 
 export default function AuthPage() {
+  const containerRef = useRef(null);
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    return animateStaggerList(containerRef.current, '.auth-brand, .auth-card', {
+      y: 12,
+      stagger: 0.06,
+    });
+  }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -18,15 +27,15 @@ export default function AuthPage() {
 
     const cleanEmail = email.trim();
     if (!cleanEmail) {
-      setErrorMsg('Email wajib diisi ya.');
+      setErrorMsg('Email wajib diisi.');
       return;
     }
     if (!password) {
-      setErrorMsg('Password wajib diisi ya.');
+      setErrorMsg('Password wajib diisi.');
       return;
     }
     if (mode === 'register' && password.length < 6) {
-      setErrorMsg('Password minimal 6 karakter ya.');
+      setErrorMsg('Password minimal 6 karakter.');
       return;
     }
 
@@ -53,12 +62,12 @@ export default function AuthPage() {
           data.user.identities.length === 0
         ) {
           setInfoMsg(
-            'Email ini sepertinya sudah terdaftar. Langsung masuk aja, atau cek email konfirmasi kalau belum aktif.'
+            'Email ini sudah terdaftar. Silakan masuk atau cek email konfirmasi.'
           );
           setMode('login');
         } else if (data?.user && !data?.session) {
           setInfoMsg(
-            'Pendaftaran berhasil! Cek email buat konfirmasi, lalu masuk.'
+            'Pendaftaran berhasil. Cek email untuk konfirmasi lalu masuk.'
           );
           setPassword('');
           setMode('login');
@@ -73,20 +82,15 @@ export default function AuthPage() {
 
   return (
     <div className="auth-shell">
-      <div className="auth-container">
-        <div className="auth-hero">
-          <div className="brand-badge">GUDANG &bull; STOK HARIAN</div>
-          <h1 className="auth-title">Cek Stok Gudang</h1>
-          <p className="auth-desc">
-            Alat bantu sederhana buat orang gudang, admin stok, dan pemilik toko.
-            Hitung stok fisik PKG &amp; FRC langsung dari HP, langsung tahu mana
-            yang pas atau selisih, dan catat barang turun tanpa ribet.
-          </p>
-          <ul className="auth-highlights">
-            <li>Cek fisik harian cepat &amp; otomatis tandai barang prioritas selisih</li>
-            <li>Catat barang turun lengkap sama pengirim &amp; nomor LS</li>
-            <li>Data aman per akun, cuma kamu yang bisa lihat</li>
-          </ul>
+      <div className="auth-container" ref={containerRef}>
+        <div className="auth-brand">
+          <div className="auth-logo-box" aria-hidden="true">
+            <LogoIcon size={26} />
+          </div>
+          <div>
+            <h1 className="auth-title">Cek Stok Gudang</h1>
+            <p className="auth-subtitle">Masuk akun untuk mulai cek stok</p>
+          </div>
         </div>
 
         <div className="card auth-card">
@@ -94,10 +98,7 @@ export default function AuthPage() {
             className="segmented"
             role="tablist"
             aria-label="Pilih mode akun"
-            style={{
-              '--active-index': mode === 'login' ? 0 : 1,
-              '--segment-count': 2,
-            }}
+            style={{ '--segment-count': 2 }}
           >
             <button
               type="button"
@@ -178,16 +179,14 @@ export default function AuthPage() {
             >
               {submitting
                 ? mode === 'login'
-                  ? 'Lagi masuk...'
-                  : 'Lagi mendaftar...'
+                  ? 'Memproses masuk…'
+                  : 'Mendaftarkan akun…'
                 : mode === 'login'
                   ? 'Masuk'
                   : 'Daftar Akun'}
             </button>
           </form>
         </div>
-
-        <InstallAppBanner variant="auth" />
       </div>
     </div>
   );

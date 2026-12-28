@@ -866,11 +866,7 @@ export default function TurunBarangTab({
             <span className="sticky-ls-sub num">
               {stickyMeta}
               {draftItems.length > 0
-                ? ` · ${draftItems.length} item (${formatPkgFrc(
-                    draftTotals.totalPkg,
-                    draftTotals.totalFrc,
-                    true
-                  )})`
+                ? ` · ${draftItems.length} item (${draftTotals.totalPkg} PKG · ${draftTotals.totalFrc} FRC)`
                 : ''}
             </span>
           </button>
@@ -898,6 +894,8 @@ export default function TurunBarangTab({
         </div>
       </div>
 
+      {/* Layout responsif: 1 kolom di mobile, 2 kolom penuh di desktop */}
+      <div className="turun-desktop-grid">
       {/* Form header LS/pengirim/tanggal ringkas + catatan & foto opsional + daftar item terpilih */}
       <section
         ref={formSectionRef}
@@ -1014,10 +1012,14 @@ export default function TurunBarangTab({
               </button>
 
               <div className="tb-photo-meta">
-                <span className="tb-photo-status">Foto siap diupload</span>
+                <span className="tb-photo-status">
+                  Foto dikompres otomatis &amp; siap diupload
+                </span>
                 <span className="muted-text small-note num">
-                  {formatFileSizeID(photoDraft.sizeBytes)} · {photoDraft.width}×
-                  {photoDraft.height}
+                  {photoDraft.savedPercent > 0 && photoDraft.originalSizeBytes
+                    ? `${formatFileSizeID(photoDraft.originalSizeBytes)} → ${formatFileSizeID(photoDraft.sizeBytes)} (hemat ${photoDraft.savedPercent}%)`
+                    : formatFileSizeID(photoDraft.sizeBytes)}{' '}
+                  · {photoDraft.width}×{photoDraft.height} px
                 </span>
                 <div className="tb-photo-actions">
                   <button
@@ -1121,25 +1123,19 @@ export default function TurunBarangTab({
                   )}
                   {itemBanner.stockMeta && scanOut && (
                     <div className="scan-banner-stock num">
-                      Komp:{' '}
+                      Komputer:{' '}
                       <strong>
-                        {formatPkgFrc(
-                          itemBanner.stockMeta.sysPkg,
-                          itemBanner.stockMeta.sysFrc,
-                          true
-                        )}
+                        {itemBanner.stockMeta.sysPkg} PKG ·{' '}
+                        {itemBanner.stockMeta.sysFrc} FRC
                       </strong>
-                      {' · '}Avail:{' '}
+                      {' · '}Available:{' '}
                       <strong>
-                        {formatPkgFrc(
-                          itemBanner.stockMeta.availPkg,
-                          itemBanner.stockMeta.availFrc,
-                          true
-                        )}
+                        {itemBanner.stockMeta.availPkg} PKG ·{' '}
+                        {itemBanner.stockMeta.availFrc} FRC
                       </strong>
                       {' · '}Keluar:{' '}
                       <strong>
-                        {formatPkgFrc(scanOut.pkg, scanOut.frc, true)}
+                        {scanOut.pkg} PKG · {scanOut.frc} FRC
                       </strong>
                     </div>
                   )}
@@ -1165,7 +1161,7 @@ export default function TurunBarangTab({
               <span className="stock-pill-inline num">
                 Total{' '}
                 <strong>
-                  {formatPkgFrc(draftTotals.totalPkg, draftTotals.totalFrc, true)}
+                  {draftTotals.totalPkg} PKG · {draftTotals.totalFrc} FRC
                 </strong>
               </span>
             )}
@@ -1426,7 +1422,7 @@ export default function TurunBarangTab({
                   subtitle={groupSubtitle}
                   badge={
                     <span className="stock-pill-inline num">
-                      {formatPkgFrc(group.totalPkg, group.totalFrc, true)}
+                      {group.totalPkg} PKG · {group.totalFrc} FRC
                     </span>
                   }
                   count={group.itemCount}
@@ -1476,8 +1472,19 @@ export default function TurunBarangTab({
                               {note.item_name}
                             </span>
                             <span className="tb-history-right">
-                              <span className="row-stock num">
-                                {note.qty_pkg}/{note.qty_frc}
+                              <span className="row-stock-pair num">
+                                <span className="stock-unit-box">
+                                  <span className="stock-unit-num">
+                                    {note.qty_pkg}
+                                  </span>
+                                  <span className="stock-unit-lbl">PKG</span>
+                                </span>
+                                <span className="stock-unit-box">
+                                  <span className="stock-unit-num">
+                                    {note.qty_frc}
+                                  </span>
+                                  <span className="stock-unit-lbl">FRC</span>
+                                </span>
                               </span>
                               {!isConfirming && (
                                 <button
@@ -1530,6 +1537,7 @@ export default function TurunBarangTab({
           </div>
         )}
       </section>
+      </div>
 
       <FotoLightboxModal
         photo={activePhotoModal}

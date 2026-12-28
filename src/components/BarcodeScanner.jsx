@@ -754,17 +754,11 @@ export default function BarcodeScanner({
                                   <span className="code-pill">{it.code}</span>
                                 )}
                                 <span className="muted-text small-note num">
-                                  OnHand:{' '}
-                                  {formatPkgFrc(it.sys_pkg, it.sys_frc, true)} ·
-                                  Avail:{' '}
-                                  {formatPkgFrc(
-                                    it.avail_pkg,
-                                    it.avail_frc,
-                                    true
-                                  )}{' '}
-                                  · Keluar:{' '}
-                                  {formatPkgFrc(itemOut.pkg, itemOut.frc, true)}{' '}
-                                  (PKG/FRC)
+                                  Komputer: {it.sys_pkg ?? 0} PKG ·{' '}
+                                  {it.sys_frc ?? 0} FRC · Available:{' '}
+                                  {it.avail_pkg ?? 0} PKG · {it.avail_frc ?? 0}{' '}
+                                  FRC · Keluar: {itemOut.pkg} PKG ·{' '}
+                                  {itemOut.frc} FRC
                                 </span>
                               </div>
                               {it.barcode && (

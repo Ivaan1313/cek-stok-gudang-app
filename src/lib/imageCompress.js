@@ -1,6 +1,7 @@
-const DEFAULT_MAX_SIDE = 1600;
-const DEFAULT_QUALITY = 0.82;
-const FALLBACK_QUALITY = 0.68;
+const DEFAULT_MAX_SIDE = 1280;
+const DEFAULT_QUALITY = 0.78;
+const FAST_TARGET_BYTES = 550 * 1024; // ~550 KB target agar upload cepat di jaringan gudang
+const FALLBACK_QUALITY = 0.62;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
@@ -126,8 +127,11 @@ export async function compressImageToJpeg(
 
   let blob = await canvasToJpegBlob(canvas, quality);
 
-  if (blob.size > maxBytes && quality > FALLBACK_QUALITY) {
-    blob = await canvasToJpegBlob(canvas, FALLBACK_QUALITY);
+  if (blob.size > FAST_TARGET_BYTES && quality > FALLBACK_QUALITY) {
+    const smallerBlob = await canvasToJpegBlob(canvas, FALLBACK_QUALITY);
+    if (smallerBlob.size < blob.size) {
+      blob = smallerBlob;
+    }
   }
 
   if (blob.size > maxBytes) {
@@ -136,12 +140,20 @@ export async function compressImageToJpeg(
     );
   }
 
+  const originalSizeBytes = Number(file.size) || blob.size;
+  const savedPercent =
+    originalSizeBytes > blob.size
+      ? Math.round(((originalSizeBytes - blob.size) / originalSizeBytes) * 100)
+      : 0;
+
   const previewUrl = URL.createObjectURL(blob);
 
   return {
     blob,
     previewUrl,
     sizeBytes: blob.size,
+    originalSizeBytes,
+    savedPercent,
     width,
     height,
     contentType: 'image/jpeg',

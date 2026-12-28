@@ -1,4 +1,9 @@
-import { formatDateID, getCheckStatus, getTodayDateStr } from './format.js';
+import {
+  formatDateID,
+  formatGrupLabel,
+  getCheckStatus,
+  getTodayDateStr,
+} from './format.js';
 import {
   DEFAULT_BATAS_TERTINGGAL,
   awalMingguSenin,
@@ -97,23 +102,47 @@ export function validateLaporanRange(startDate, endDate) {
   return { valid: true, error: '' };
 }
 
+export function normalizeLaporanGrupFilter(grupFilter) {
+  if (!grupFilter) return 'ALL';
+  const raw = String(grupFilter).trim().toUpperCase();
+  if (!raw || raw === 'ALL' || raw === 'SEMUA') return 'ALL';
+  if (raw === 'TANPA_GRUP' || raw === 'NONE') return 'TANPA_GRUP';
+  const normalized = normalizeGrupCode(raw);
+  return normalized || 'ALL';
+}
+
+export function formatLaporanGrupFilterLabel(grupFilter) {
+  const norm = normalizeLaporanGrupFilter(grupFilter);
+  if (norm === 'ALL') return 'Semua Grup';
+  if (norm === 'TANPA_GRUP') return 'Tanpa Grup';
+  return formatGrupLabel(norm);
+}
+
 /**
- * Bangun nama file laporan bertanggal:
+ * Bangun nama file laporan bertanggal (dan opsional per grup):
  * laporan-cek-stok_YYYY-MM-DD_sampai_YYYY-MM-DD.<ext>
+ * atau laporan-cek-stok_YYYY-MM-DD_sampai_YYYY-MM-DD_<GRUP>.<ext>
  */
-export function buildLaporanFilename(startDate, endDate, ext = 'pdf') {
+export function buildLaporanFilename(
+  startDate,
+  endDate,
+  ext = 'pdf',
+  grupFilter = 'ALL'
+) {
   const safeStart = String(startDate ?? '').trim().slice(0, 10) || 'awal';
   const safeEnd = String(endDate ?? '').trim().slice(0, 10) || 'akhir';
   const cleanExt = String(ext || 'pdf')
     .trim()
     .replace(/^\.+/, '')
     .toLowerCase();
-  return `laporan-cek-stok_${safeStart}_sampai_${safeEnd}.${cleanExt}`;
+  const normGrup = normalizeLaporanGrupFilter(grupFilter);
+  const grupSuffix = normGrup !== 'ALL' ? `_${normGrup.toLowerCase()}` : '';
+  return `laporan-cek-stok_${safeStart}_sampai_${safeEnd}${grupSuffix}.${cleanExt}`;
 }
 
 /**
  * Bangun model laporan murni dari data user (checks, items, turunBarang)
- * untuk rentang [startDate..endDate] inklusif.
+ * untuk rentang [startDate..endDate] inklusif, dengan filter grup opsional.
  *
  * Semua hitungan PKG & FRC dipertahankan dua komponen apa adanya tanpa konversi.
  */
@@ -124,12 +153,15 @@ export function buildLaporanModel({
   startDate,
   endDate,
   today,
+  grupFilter = 'ALL',
   batasTertinggal = DEFAULT_BATAS_TERTINGGAL,
 } = {}) {
   const safeToday = isValidIsoDate(today) ? today.trim() : getTodayDateStr();
   const defaultRange = getDefaultLaporanRange(safeToday);
   const start = String(startDate ?? defaultRange.startDate).trim().slice(0, 10);
   const end = String(endDate ?? defaultRange.endDate).trim().slice(0, 10);
+  const activeGrupFilter = normalizeLaporanGrupFilter(grupFilter);
+  const grupFilterLabel = formatLaporanGrupFilterLabel(activeGrupFilter);
 
   const validation = validateLaporanRange(start, end);
   if (!validation.valid) {
@@ -139,6 +171,13 @@ export function buildLaporanModel({
   const safeChecks = Array.isArray(checks) ? checks : [];
   const safeItems = Array.isArray(items) ? items : [];
   const safeTurun = Array.isArray(turunBarang) ? turunBarang : [];
+
+  const matchesItemGrup = (item) => {
+    if (activeGrupFilter === 'ALL') return true;
+    const itemGrup = normalizeGrupCode(item?.grup);
+    if (activeGrupFilter === 'TANPA_GRUP') return !itemGrup;
+    return itemGrup === activeGrupFilter;
+  };
 
   const itemsById = new Map();
   for (const item of safeItems) {
@@ -172,6 +211,11 @@ export function buildLaporanModel({
 
     if (dateKey < start || dateKey > end) continue;
 
+    const item = itemsById.get(chk.item_id);
+    if (activeGrupFilter !== 'ALL') {
+      if (!item || !matchesItemGrup(item)) continue;
+    }
+
     totalCek += 1;
     const physPkg = toCleanZero(chk.phys_pkg);
     const physFrc = toCleanZero(chk.phys_frc);
@@ -190,9 +234,9 @@ export function buildLaporanModel({
     }
 
     if (status.hasDiff) {
-      const item = itemsById.get(chk.item_id);
       const code = String(item?.code ?? '').trim();
       const name = String(item?.name ?? '').trim() || DELETED_ITEM_LABEL;
+      const grup = normalizeGrupCode(item?.grup) || '-';
 
       selisihRows.push({
         id: chk.id ?? `${chk.item_id}-${dateKey}`,
@@ -201,6 +245,7 @@ export function buildLaporanModel({
         dateLabel: formatDateID(dateKey),
         code,
         name,
+        grup,
         sysPkg,
         sysFrc,
         physPkg,
@@ -325,7 +370,7 @@ export function buildLaporanModel({
   };
 
   // 3. Item belum dicek / tertinggal (> batasTertinggal hari dari endDate, atau belum pernah dicek)
-  const scopeItems = getItemCekScope(safeItems);
+  const scopeItems = getItemCekScope(safeItems).filter(matchesItemGrup);
   const tertinggalRows = [];
 
   for (const item of scopeItems) {
@@ -374,6 +419,8 @@ export function buildLaporanModel({
       endDateLabel: formatDateID(end),
       generatedDate: safeToday,
       generatedDateLabel: formatDateID(safeToday),
+      grupFilter: activeGrupFilter,
+      grupFilterLabel,
       batasTertinggal,
       scopeCount: scopeItems.length,
     },

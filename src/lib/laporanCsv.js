@@ -54,6 +54,9 @@ export function buildLaporanCsv(model) {
       `${meta.startDateLabel} s.d. ${meta.endDateLabel}`,
     ])
   );
+  if (meta.grupFilter && meta.grupFilter !== 'ALL') {
+    lines.push(rowToCsv(['Filter Grup', meta.grupFilterLabel || meta.grupFilter]));
+  }
   lines.push(rowToCsv(['Tanggal Dibuat', meta.generatedDateLabel]));
   lines.push('');
 
