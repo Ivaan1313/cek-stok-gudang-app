@@ -23,15 +23,24 @@ import {
   isPegangan,
 } from '../lib/pegangan';
 import { buildWajibSignature, hitungDaftarWajib } from '../lib/wajib';
+import { useSessionCollapseMap } from '../lib/collapseStorage';
 import BarcodeScanner from './BarcodeScanner';
+import CollapsibleSection, {
+  ChevronIcon,
+  SmoothCollapse,
+} from './CollapsibleSection';
 
-function CheckItemCard({
+const COLLAPSE_STORAGE_KEY = 'cek-stok:collapse:hari-ini';
+
+function CheckItemRow({
   item,
   todayCheck,
   priorInfo,
   sisaInfo,
   tertinggalInfo,
   isOutside,
+  isOpen,
+  onToggleOpen,
   onSave,
   isScanHighlighted,
   scanHighlightMeta,
@@ -44,9 +53,7 @@ function CheckItemCard({
   );
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [justSaved, setJustSaved] = useState(false);
 
-  // Sinkronkan input saat todayCheck berubah (misal setelah muat ulang / simpan)
   useEffect(() => {
     if (todayCheck) {
       setPhysPkg(String(todayCheck.phys_pkg));
@@ -77,10 +84,9 @@ function CheckItemCard({
   async function handleSubmit(e) {
     e.preventDefault();
     setErrorMsg('');
-    setJustSaved(false);
 
     if (String(physPkg).trim() === '' && String(physFrc).trim() === '') {
-      setErrorMsg('Isi angka fisik PKG atau FRC dulu ya (isi 0 kalau kosong).');
+      setErrorMsg('Isi fisik PKG atau FRC dulu (isi 0 kalau kosong).');
       return;
     }
 
@@ -107,256 +113,261 @@ function CheckItemCard({
 
     setPhysPkg(String(pkgParsed.value));
     setPhysFrc(String(frcParsed.value));
-    setJustSaved(true);
   }
 
   const itemIsPegangan = isPegangan(item);
 
+  // Status ringkas untuk baris tertutup
+  let statusBadge = null;
+  if (todayCheck && savedStatus) {
+    statusBadge = (
+      <span className={`badge badge-compact badge-${savedStatus.type}`}>
+        {savedStatus.label}
+      </span>
+    );
+  } else if (priorInfo) {
+    statusBadge = (
+      <span className={`badge badge-compact badge-${priorInfo.status.type}`}>
+        {priorInfo.status.label}
+      </span>
+    );
+  } else if (sisaInfo) {
+    statusBadge = (
+      <span className="badge badge-compact badge-sisa">Sisa</span>
+    );
+  } else if (tertinggalInfo) {
+    statusBadge = (
+      <span className="badge badge-compact badge-tertinggal">
+        &gt;{DEFAULT_BATAS_TERTINGGAL}h
+      </span>
+    );
+  } else {
+    statusBadge = (
+      <span className="badge badge-compact badge-belum">Belum</span>
+    );
+  }
+
+  const rowToneClass = priorInfo
+    ? 'row-tone-priority'
+    : todayCheck
+      ? savedStatus?.hasDiff
+        ? 'row-tone-diff'
+        : 'row-tone-done'
+      : sisaInfo
+        ? 'row-tone-sisa'
+        : tertinggalInfo
+          ? 'row-tone-tertinggal'
+          : '';
+
   return (
     <article
       id={`check-item-${item.id}`}
-      className={`card check-card ${
-        priorInfo
-          ? 'check-card-priority'
-          : todayCheck
-            ? 'check-card-done'
-            : sisaInfo
-              ? 'check-card-sisa'
-              : tertinggalInfo
-                ? 'check-card-tertinggal'
-                : ''
-      } ${isScanHighlighted ? 'check-card-scan-highlight' : ''}`}
+      className={`compact-row ${rowToneClass} ${isOpen ? 'is-open' : ''} ${
+        isScanHighlighted ? 'compact-row-scan-highlight' : ''
+      }`}
     >
-      {isScanHighlighted && scanHighlightMeta && (
-        <div className="scan-card-banner" role="status">
-          <div>
-            <strong>
-              {scanHighlightMeta.newlyLinked
-                ? 'Barcode berhasil ditautkan!'
-                : 'Hasil scan ketemu!'}
-            </strong>{' '}
-            <span>
-              {item.name}
-              {item.code ? ` (${item.code})` : ''}
-            </span>
-          </div>
-          <div className="scan-banner-stock num">
-            OnHand/Komp:{' '}
-            <strong>{formatPkgFrc(item.sys_pkg, item.sys_frc, true)}</strong>
-            {' · '}Avail:{' '}
-            <strong>
-              {formatPkgFrc(item.avail_pkg, item.avail_frc, true)}
-            </strong>
-            {' · '}Keluar:{' '}
-            <strong>{formatPkgFrc(itemOut.pkg, itemOut.frc, true)}</strong>{' '}
-            <span className="scan-banner-unit">(PKG/FRC)</span>
-          </div>
-        </div>
-      )}
+      <button
+        type="button"
+        className="row-trigger"
+        aria-expanded={isOpen}
+        aria-controls={`check-detail-${item.id}`}
+        onClick={onToggleOpen}
+      >
+        <span className="row-main">
+          <span className="row-name">{item.name}</span>
+          <span className="row-meta">
+            {item.code && <span className="row-meta-code">{item.code}</span>}
+            {item.grup && (
+              <span
+                className={`row-meta-tag ${
+                  isRbtGrup(item.grup) ? 'row-meta-rbt' : ''
+                }`}
+              >
+                {item.grup}
+              </span>
+            )}
+            {itemIsPegangan && <span className="row-meta-tag">Pegangan</span>}
+            {isOutside && <span className="row-meta-muted">Luar daftar</span>}
+          </span>
+        </span>
 
-      <div className="item-card-top">
-        <div className="item-identity">
-          <h3 className="item-name">{item.name}</h3>
-          {(itemIsPegangan || item.grup || item.code || item.barcode) && (
-            <div className="item-meta-pills">
-              {itemIsPegangan && (
-                <span className="pegangan-pill">Pegangan</span>
-              )}
-              {item.grup && (
-                <span
-                  className={`grup-pill ${
-                    isRbtGrup(item.grup) ? 'grup-pill-rbt' : ''
-                  }`}
-                >
-                  {item.grup}
-                </span>
-              )}
-              {item.code && <span className="code-pill">{item.code}</span>}
+        <span className="row-right">
+          <span className="row-stock num" title="Stok komputer (PKG/FRC)">
+            {formatPkgFrc(item.sys_pkg, item.sys_frc, true)}
+          </span>
+          {statusBadge}
+          <ChevronIcon open={isOpen} size={16} />
+        </span>
+      </button>
+
+      <SmoothCollapse open={isOpen} id={`check-detail-${item.id}`}>
+        <div className="row-detail stack-sm">
+          {isScanHighlighted && scanHighlightMeta && (
+            <div className="scan-card-banner" role="status">
+              <strong>
+                {scanHighlightMeta.newlyLinked
+                  ? 'Barcode ditautkan'
+                  : 'Hasil scan ketemu'}
+              </strong>
               {item.barcode && (
-                <span className="barcode-pill num">BC: {item.barcode}</span>
+                <span className="num"> · BC: {item.barcode}</span>
               )}
             </div>
           )}
-        </div>
-        <div className="badge-group">
-          {todayCheck && savedStatus ? (
-            <>
-              <span className="badge badge-done">Sudah dicek</span>
-              <span className={`badge badge-${savedStatus.type}`}>
-                {savedStatus.label}
+
+          {item.barcode && !isScanHighlighted && (
+            <div className="row-detail-meta">
+              <span className="barcode-pill num">BC: {item.barcode}</span>
+              {isOutside && (
+                <span className="badge badge-compact badge-outside">
+                  Di luar daftar
+                </span>
+              )}
+            </div>
+          )}
+
+          {priorInfo && (
+            <div className="priority-callout">
+              <strong>
+                Selisih {formatDateID(priorInfo.check.check_date)}:
+              </strong>{' '}
+              <span className={`text-status-${priorInfo.status.type}`}>
+                {priorInfo.status.label}
               </span>
-              {isOutside && (
-                <span className="badge badge-outside">Di luar daftar</span>
-              )}
-            </>
-          ) : (
-            <>
-              {sisaInfo && <span className="badge badge-sisa">Sisa</span>}
-              {tertinggalInfo && (
-                <span className="badge badge-tertinggal">Tertinggal</span>
-              )}
-              {isOutside && (
-                <span className="badge badge-outside">Di luar daftar</span>
-              )}
-            </>
+              <span className="priority-callout-inline num">
+                {' '}
+                (Komp {priorInfo.check.sys_pkg}/{priorInfo.check.sys_frc}, Fisik{' '}
+                {priorInfo.check.phys_pkg}/{priorInfo.check.phys_frc})
+              </span>
+            </div>
           )}
-        </div>
-      </div>
 
-      {priorInfo && (
-        <div className="priority-callout">
-          <strong>
-            Selisih cek terakhir ({formatDateID(priorInfo.check.check_date)}):
-          </strong>{' '}
-          <span className={`text-status-${priorInfo.status.type}`}>
-            {priorInfo.status.label}
-          </span>
-          <div className="priority-callout-sub">
-            Kemarin: Komputer {priorInfo.check.sys_pkg}/{priorInfo.check.sys_frc}{' '}
-            vs Fisik {priorInfo.check.phys_pkg}/{priorInfo.check.phys_frc}{' '}
-            (PKG/FRC)
+          {sisaInfo && !todayCheck && (
+            <div className="sisa-callout">
+              <strong>
+                {sisaInfo.isRbt ? 'Sisa RBT' : 'Sisa wajib'}
+              </strong>
+              {sisaInfo.tanggal && (
+                <>
+                  {' '}
+                  sejak{' '}
+                  <span className="num">{formatDateID(sisaInfo.tanggal)}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {tertinggalInfo && !todayCheck && (
+            <div className="tertinggal-callout">
+              {tertinggalInfo.neverChecked ? (
+                <>
+                  Belum pernah dicek (
+                  <span className="num">{tertinggalInfo.daysAgo}</span> hari
+                  lalu)
+                </>
+              ) : (
+                <>
+                  Terakhir dicek {formatDateID(tertinggalInfo.lastDate)} (
+                  <span className="num">{tertinggalInfo.daysAgo}</span> hari
+                  lalu)
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="stock-strip num">
+            <div className="stock-strip-cell">
+              <span className="stock-strip-label">Komputer</span>
+              <strong className="stock-strip-val">
+                {formatPkgFrc(item.sys_pkg, item.sys_frc, true)}
+              </strong>
+            </div>
+            <div className="stock-strip-cell">
+              <span className="stock-strip-label">Available</span>
+              <strong className="stock-strip-val">
+                {formatPkgFrc(item.avail_pkg, item.avail_frc, true)}
+              </strong>
+            </div>
+            <div className="stock-strip-cell">
+              <span className="stock-strip-label">Keluar</span>
+              <strong
+                className={`stock-strip-val ${
+                  itemOut.isNegative
+                    ? 'stock-out-neg'
+                    : itemOut.hasOutgoing
+                      ? 'stock-out-pos'
+                      : 'stock-out-zero'
+                }`}
+              >
+                {formatPkgFrc(itemOut.pkg, itemOut.frc, true)}
+              </strong>
+            </div>
           </div>
-        </div>
-      )}
 
-      {sisaInfo && !todayCheck && (
-        <div className="sisa-callout">
-          <strong>
-            {sisaInfo.isRbt
-              ? 'Sisa RBT belum kecek'
-              : 'Sisa daftar wajib belum kecek'}
-          </strong>
-          {sisaInfo.tanggal && (
-            <>
-              {' '}
-              sejak <span className="num">{formatDateID(sisaInfo.tanggal)}</span>
-            </>
+          {snapshotDiffersFromCurrent && (
+            <p className="muted-text small-note">
+              Cek tadi pakai stok komputer {todayCheck.sys_pkg}/
+              {todayCheck.sys_frc}. Simpan koreksi untuk pakai stok terbaru.
+            </p>
           )}
-          .
-        </div>
-      )}
 
-      {tertinggalInfo && !todayCheck && (
-        <div className="tertinggal-callout">
-          {tertinggalInfo.neverChecked ? (
-            <>
-              <strong>Belum pernah dicek</strong> (ditambah{' '}
-              <span className="num">{tertinggalInfo.daysAgo}</span> hari lalu).
-            </>
-          ) : (
-            <>
-              <strong>Terakhir dicek {formatDateID(tertinggalInfo.lastDate)}</strong>{' '}
-              (<span className="num">{tertinggalInfo.daysAgo}</span> hari lalu,
-              lebih dari {DEFAULT_BATAS_TERTINGGAL} hari).
-            </>
+          {errorMsg && (
+            <div className="alert alert-error" role="alert">
+              {errorMsg}
+            </div>
           )}
-        </div>
-      )}
 
-      <div className="stock-summary-box">
-        <div className="stock-summary-row">
-          <span className="stock-summary-label">OnHand/Komputer</span>
-          <strong className="stock-summary-val num">
-            {formatPkgFrc(item.sys_pkg, item.sys_frc)}
-          </strong>
-        </div>
-        <div className="stock-summary-row">
-          <span className="stock-summary-label">Available</span>
-          <strong className="stock-summary-val num">
-            {formatPkgFrc(item.avail_pkg, item.avail_frc)}
-          </strong>
-        </div>
-        <div className="stock-summary-row stock-summary-row-out">
-          <span className="stock-summary-label">Item Keluar</span>
-          <strong
-            className={`stock-summary-val num ${
-              itemOut.isNegative
-                ? 'stock-out-neg'
-                : itemOut.hasOutgoing
-                  ? 'stock-out-pos'
-                  : 'stock-out-zero'
-            }`}
-          >
-            {formatPkgFrc(itemOut.pkg, itemOut.frc)}
-          </strong>
-        </div>
-      </div>
+          <form onSubmit={handleSubmit} className="stack-sm" noValidate>
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor={`phys-pkg-${item.id}`}>Fisik PKG</label>
+                <input
+                  id={`phys-pkg-${item.id}`}
+                  className="input-big-num input-compact-num"
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={physPkg}
+                  onChange={(e) => setPhysPkg(e.target.value)}
+                  disabled={saving}
+                />
+              </div>
 
-      {snapshotDiffersFromCurrent && (
-        <p className="muted-text small-note">
-          Catatan cek tadi pakai stok komputer {todayCheck.sys_pkg} PKG /{' '}
-          {todayCheck.sys_frc} FRC. Klik Simpan Koreksi kalau mau pakai stok
-          komputer terbaru.
-        </p>
-      )}
+              <div className="field">
+                <label htmlFor={`phys-frc-${item.id}`}>Fisik FRC</label>
+                <input
+                  id={`phys-frc-${item.id}`}
+                  className="input-big-num input-compact-num"
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={physFrc}
+                  onChange={(e) => setPhysFrc(e.target.value)}
+                  disabled={saving}
+                />
+              </div>
+            </div>
 
-      {errorMsg && (
-        <div className="alert alert-error" role="alert">
-          {errorMsg}
-        </div>
-      )}
-
-      {justSaved && savedStatus && (
-        <div className="alert alert-success" role="status">
-          Tersimpan! Hasil cek: <strong>{savedStatus.label}</strong> (PKG/FRC)
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="stack-sm" noValidate>
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor={`phys-pkg-${item.id}`}>Fisik PKG</label>
-            <input
-              id={`phys-pkg-${item.id}`}
-              className="input-big-num"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              step="1"
-              placeholder="0"
-              value={physPkg}
-              onChange={(e) => {
-                setPhysPkg(e.target.value);
-                setJustSaved(false);
-              }}
+            <button
+              type="submit"
+              className={`btn btn-block ${
+                todayCheck ? 'btn-secondary' : 'btn-primary'
+              }`}
               disabled={saving}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor={`phys-frc-${item.id}`}>Fisik FRC</label>
-            <input
-              id={`phys-frc-${item.id}`}
-              className="input-big-num"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              step="1"
-              placeholder="0"
-              value={physFrc}
-              onChange={(e) => {
-                setPhysFrc(e.target.value);
-                setJustSaved(false);
-              }}
-              disabled={saving}
-            />
-          </div>
+            >
+              {saving
+                ? 'Menyimpan…'
+                : todayCheck
+                  ? 'Simpan Koreksi'
+                  : 'Simpan'}
+            </button>
+          </form>
         </div>
-
-        <button
-          type="submit"
-          className={`btn btn-block ${
-            todayCheck ? 'btn-secondary' : 'btn-primary'
-          }`}
-          disabled={saving}
-        >
-          {saving
-            ? 'Menyimpan...'
-            : todayCheck
-              ? 'Simpan Koreksi'
-              : 'Simpan'}
-        </button>
-      </form>
+      </SmoothCollapse>
     </article>
   );
 }
@@ -374,14 +385,18 @@ export default function HariIniTab({
   onGoToItems,
 }) {
   const [search, setSearch] = useState('');
-  const [showAllOutside, setShowAllOutside] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('semua'); // 'semua' | 'belum' | 'selisih' | 'pas'
+  const [openItemId, setOpenItemId] = useState(null);
   const [lastFeedback, setLastFeedback] = useState(null);
   const [scanFeedback, setScanFeedback] = useState(null);
   const [activeScannedItemId, setActiveScannedItemId] = useState(null);
   const [highlightedItemId, setHighlightedItemId] = useState(null);
   const [pendingJump, setPendingJump] = useState(null);
+
   const highlightTimerRef = useRef(null);
   const lastRecordedSigRef = useRef('');
+
+  const collapse = useSessionCollapseMap(COLLAPSE_STORAGE_KEY);
 
   const modePegangan = useMemo(() => isModePegangan(items), [items]);
   const scopeItems = useMemo(() => getItemCekScope(items), [items]);
@@ -420,6 +435,35 @@ export default function HariIniTab({
     };
   }, []);
 
+  const categorized = useMemo(
+    () =>
+      hitungDaftarWajib({
+        scopeItems,
+        nonScopeItems,
+        checks,
+        wajibRows,
+        today,
+        grupHariIni,
+        batasTertinggal: DEFAULT_BATAS_TERTINGGAL,
+      }),
+    [scopeItems, nonScopeItems, checks, wajibRows, today, grupHariIni]
+  );
+
+  const hasGroupedItems = categorized.hasGroupedItems;
+
+  const wajibSignature = useMemo(
+    () => buildWajibSignature(today, categorized.rowsToRecord),
+    [today, categorized.rowsToRecord]
+  );
+
+  useEffect(() => {
+    if (loading || !onRecordWajibHariIni) return;
+    if (categorized.rowsToRecord.length === 0) return;
+    if (lastRecordedSigRef.current === wajibSignature) return;
+    lastRecordedSigRef.current = wajibSignature;
+    onRecordWajibHariIni(categorized.rowsToRecord);
+  }, [loading, onRecordWajibHariIni, categorized.rowsToRecord, wajibSignature]);
+
   useEffect(() => {
     if (!pendingJump) return;
     let raf1 = 0;
@@ -453,15 +497,43 @@ export default function HariIniTab({
     };
   }, [pendingJump]);
 
+  function findSectionIdForItem(itemId) {
+    if (categorized.priorityList.some((e) => e.item.id === itemId)) {
+      return 'prioritas';
+    }
+    if (hasGroupedItems) {
+      if (categorized.sisaList.some((e) => e.item.id === itemId)) return 'sisa';
+      if (categorized.todayGroupList.some((e) => e.item.id === itemId)) {
+        return 'grup_hari_ini';
+      }
+      if (categorized.tertinggalList.some((e) => e.item.id === itemId)) {
+        return 'tertinggal';
+      }
+      if (categorized.checkedTodayList.some((e) => e.item.id === itemId)) {
+        return 'sudah_dicek';
+      }
+    } else {
+      const reg = categorized.regularList.find((e) => e.item.id === itemId);
+      if (reg) {
+        return reg.todayCheck ? 'sudah_dicek' : 'daftar_belum';
+      }
+    }
+    return 'di_luar';
+  }
+
   function handleFoundScannedItem({ item, scannedValue, newlyLinked }) {
     if (!item) return;
 
-    // Pastikan item tidak tersembunyi oleh filter pencarian
-    if (search.trim() !== '') {
-      setSearch('');
+    if (search.trim() !== '') setSearch('');
+    if (statusFilter !== 'semua') setStatusFilter('semua');
+
+    const sectionId = findSectionIdForItem(item.id);
+    if (sectionId) {
+      collapse.setOpen(sectionId, true);
     }
 
     setActiveScannedItemId(item.id);
+    setOpenItemId(item.id);
     setScanFeedback({
       itemId: item.id,
       name: item.name,
@@ -485,35 +557,6 @@ export default function HariIniTab({
     setPendingJump({ itemId: item.id, seq: Date.now() });
   }
 
-  const categorized = useMemo(
-    () =>
-      hitungDaftarWajib({
-        scopeItems,
-        nonScopeItems,
-        checks,
-        wajibRows,
-        today,
-        grupHariIni,
-        batasTertinggal: DEFAULT_BATAS_TERTINGGAL,
-      }),
-    [scopeItems, nonScopeItems, checks, wajibRows, today, grupHariIni]
-  );
-
-  const hasGroupedItems = categorized.hasGroupedItems;
-
-  const wajibSignature = useMemo(
-    () => buildWajibSignature(today, categorized.rowsToRecord),
-    [today, categorized.rowsToRecord]
-  );
-
-  useEffect(() => {
-    if (loading || !onRecordWajibHariIni) return;
-    if (categorized.rowsToRecord.length === 0) return;
-    if (lastRecordedSigRef.current === wajibSignature) return;
-    lastRecordedSigRef.current = wajibSignature;
-    onRecordWajibHariIni(categorized.rowsToRecord);
-  }, [loading, onRecordWajibHariIni, categorized.rowsToRecord, wajibSignature]);
-
   async function handleSaveCheck(item, physPkg, physFrc) {
     const res = await onUpsertCheck(item, today, physPkg, physFrc);
     if (!res.error && res.data) {
@@ -527,19 +570,28 @@ export default function HariIniTab({
         itemName: item.name,
         status,
       });
+      setOpenItemId(null);
     }
     return res;
   }
 
-  const query = search.trim().toLowerCase();
-  const matchesQuery = (item) =>
-    !query ||
-    item.name.toLowerCase().includes(query) ||
-    (item.code && item.code.toLowerCase().includes(query)) ||
-    (item.grup && item.grup.toLowerCase().includes(query)) ||
-    (item.barcode && item.barcode.toLowerCase().includes(query));
+  // Pisahkan daftar regular (mode non-grup) menjadi belum dicek & sudah dicek
+  const nonGroupedUnchecked = useMemo(
+    () =>
+      hasGroupedItems
+        ? []
+        : categorized.regularList.filter((e) => !e.todayCheck),
+    [hasGroupedItems, categorized.regularList]
+  );
+  const nonGroupedChecked = useMemo(
+    () =>
+      hasGroupedItems
+        ? []
+        : categorized.regularList.filter((e) => Boolean(e.todayCheck)),
+    [hasGroupedItems, categorized.regularList]
+  );
 
-  // Jika item hasil scan berasal dari luar daftar (baik mode grup maupun mode pegangan), tampilkan langsung di atas
+  // Item hasil scan di luar daftar tampil tersemat di atas
   const pinnedScannedOutsideEntry = useMemo(() => {
     if (!activeScannedItemId) return null;
 
@@ -570,36 +622,140 @@ export default function HariIniTab({
 
   const pinnedId = pinnedScannedOutsideEntry?.item.id || null;
 
-  const visiblePriorities = categorized.priorityList.filter((entry) =>
-    matchesQuery(entry.item)
+  // Hitung angka chip filter cepat dari daftar aktif hari ini
+  const filterCounts = useMemo(() => {
+    const activeEntries = [];
+    for (const e of categorized.priorityList) {
+      activeEntries.push({
+        todayCheck: categorized.todayChecksByItem.get(e.item.id) || null,
+        priorInfo: e.priorInfo,
+      });
+    }
+    if (hasGroupedItems) {
+      for (const e of categorized.sisaList) {
+        activeEntries.push({ todayCheck: null, priorInfo: null });
+      }
+      for (const e of categorized.todayGroupList) {
+        activeEntries.push({ todayCheck: null, priorInfo: null });
+      }
+      for (const e of categorized.tertinggalList) {
+        activeEntries.push({ todayCheck: null, priorInfo: null });
+      }
+      for (const e of categorized.checkedTodayList) {
+        activeEntries.push({ todayCheck: e.todayCheck, priorInfo: null });
+      }
+    } else {
+      for (const e of categorized.regularList) {
+        activeEntries.push({ todayCheck: e.todayCheck, priorInfo: null });
+      }
+    }
+
+    let belum = 0;
+    let selisih = 0;
+    let pas = 0;
+
+    for (const entry of activeEntries) {
+      if (entry.todayCheck) {
+        const st = getCheckStatus(
+          entry.todayCheck.phys_pkg,
+          entry.todayCheck.phys_frc,
+          entry.todayCheck.sys_pkg,
+          entry.todayCheck.sys_frc
+        );
+        if (st.hasDiff) selisih += 1;
+        else pas += 1;
+      } else {
+        belum += 1;
+        if (entry.priorInfo) selisih += 1;
+      }
+    }
+
+    return {
+      semua: activeEntries.length,
+      belum,
+      selisih,
+      pas,
+    };
+  }, [categorized, hasGroupedItems]);
+
+  const query = search.trim().toLowerCase();
+  const matchesQuery = (item) =>
+    !query ||
+    item.name.toLowerCase().includes(query) ||
+    (item.code && item.code.toLowerCase().includes(query)) ||
+    (item.grup && item.grup.toLowerCase().includes(query)) ||
+    (item.barcode && item.barcode.toLowerCase().includes(query));
+
+  const matchesStatusFilter = (todayCheck, priorInfo = null) => {
+    if (statusFilter === 'semua') return true;
+    if (statusFilter === 'belum') return !todayCheck;
+    if (statusFilter === 'pas') {
+      if (!todayCheck) return false;
+      const st = getCheckStatus(
+        todayCheck.phys_pkg,
+        todayCheck.phys_frc,
+        todayCheck.sys_pkg,
+        todayCheck.sys_frc
+      );
+      return !st.hasDiff;
+    }
+    if (statusFilter === 'selisih') {
+      if (todayCheck) {
+        const st = getCheckStatus(
+          todayCheck.phys_pkg,
+          todayCheck.phys_frc,
+          todayCheck.sys_pkg,
+          todayCheck.sys_frc
+        );
+        return st.hasDiff;
+      }
+      return Boolean(priorInfo);
+    }
+    return true;
+  };
+
+  const visiblePriorities = categorized.priorityList.filter(
+    (entry) =>
+      matchesQuery(entry.item) &&
+      matchesStatusFilter(
+        categorized.todayChecksByItem.get(entry.item.id) || null,
+        entry.priorInfo
+      )
   );
-  const visibleSisa = categorized.sisaList.filter((entry) =>
-    matchesQuery(entry.item)
+  const visibleSisa = categorized.sisaList.filter(
+    (entry) => matchesQuery(entry.item) && matchesStatusFilter(null, null)
   );
-  const visibleRegulars = categorized.regularList.filter((entry) =>
-    matchesQuery(entry.item)
+  const visibleTodayGroup = categorized.todayGroupList.filter(
+    (entry) => matchesQuery(entry.item) && matchesStatusFilter(null, null)
   );
-  const visibleTodayGroup = categorized.todayGroupList.filter((entry) =>
-    matchesQuery(entry.item)
+  const visibleTertinggal = categorized.tertinggalList.filter(
+    (entry) => matchesQuery(entry.item) && matchesStatusFilter(null, null)
   );
-  const visibleTertinggal = categorized.tertinggalList.filter((entry) =>
-    matchesQuery(entry.item)
+  const visibleCheckedToday = (
+    hasGroupedItems ? categorized.checkedTodayList : nonGroupedChecked
+  ).filter(
+    (entry) =>
+      entry.item.id !== pinnedId &&
+      matchesQuery(entry.item) &&
+      matchesStatusFilter(entry.todayCheck, null)
   );
-  const visibleCheckedToday = categorized.checkedTodayList.filter(
-    (entry) => entry.item.id !== pinnedId && matchesQuery(entry.item)
+  const visibleRegularUnchecked = nonGroupedUnchecked.filter(
+    (entry) => matchesQuery(entry.item) && matchesStatusFilter(null, null)
   );
 
-  // Item di luar daftar hari ini hanya dirender saat dicari atau user memilih tampilkan semua
-  const shouldRenderOutside = query.length > 0 || showAllOutside;
   const remainingOutsideList = categorized.outsideList.filter(
     (entry) => entry.item.id !== pinnedId
   );
-  const visibleOutside = shouldRenderOutside
-    ? remainingOutsideList.filter((entry) => matchesQuery(entry.item))
-    : [];
+  const visibleOutside = remainingOutsideList.filter(
+    (entry) =>
+      matchesQuery(entry.item) &&
+      matchesStatusFilter(entry.todayCheck || null, null)
+  );
 
   const showPinnedScanned =
-    pinnedScannedOutsideEntry && matchesQuery(pinnedScannedOutsideEntry.item);
+    pinnedScannedOutsideEntry &&
+    matchesQuery(pinnedScannedOutsideEntry.item) &&
+    matchesStatusFilter(pinnedScannedOutsideEntry.todayCheck || null, null);
 
   const progressPct =
     categorized.wajibTotal > 0
@@ -608,88 +764,107 @@ export default function HariIniTab({
         )
       : 0;
 
-  const totalVisibleInGroupedMode =
+  const showMondayRbtLabel =
+    categorized.isMonday &&
+    (categorized.todayGroupHasRbt || categorized.hasRbtInScope);
+
+  const isSectionOpen = (sectionId, defaultOpen) => {
+    if (query.length > 0) return true;
+    const effectiveDefault =
+      sectionId === 'sudah_dicek' &&
+      (statusFilter === 'pas' || statusFilter === 'selisih')
+        ? true
+        : defaultOpen;
+    return collapse.getOpen(sectionId, effectiveDefault);
+  };
+
+  const toggleSection = (sectionId, defaultOpen) => {
+    const effectiveDefault =
+      sectionId === 'sudah_dicek' &&
+      (statusFilter === 'pas' || statusFilter === 'selisih')
+        ? true
+        : defaultOpen;
+    const current = collapse.getOpen(sectionId, effectiveDefault);
+    collapse.toggle(sectionId, current);
+  };
+
+  const totalVisibleAny =
     (showPinnedScanned ? 1 : 0) +
     visiblePriorities.length +
     visibleSisa.length +
     visibleTodayGroup.length +
     visibleTertinggal.length +
+    visibleRegularUnchecked.length +
     visibleCheckedToday.length +
     visibleOutside.length;
 
-  const showMondayRbtLabel =
-    categorized.isMonday &&
-    (categorized.todayGroupHasRbt || categorized.hasRbtInScope);
+  const renderCheckRow = ({
+    item,
+    todayCheck = null,
+    priorInfo = null,
+    sisaInfo = null,
+    tertinggalInfo = null,
+    isOutside = false,
+  }) => (
+    <CheckItemRow
+      key={item.id}
+      item={item}
+      todayCheck={todayCheck}
+      priorInfo={priorInfo}
+      sisaInfo={sisaInfo}
+      tertinggalInfo={tertinggalInfo}
+      isOutside={isOutside}
+      isOpen={openItemId === item.id}
+      onToggleOpen={() =>
+        setOpenItemId((prev) => (prev === item.id ? null : item.id))
+      }
+      onSave={handleSaveCheck}
+      isScanHighlighted={highlightedItemId === item.id}
+      scanHighlightMeta={
+        scanFeedback?.itemId === item.id ? scanFeedback : null
+      }
+    />
+  );
+
+  const allOutsideChecked =
+    visibleOutside.length > 0 &&
+    visibleOutside.every((e) => Boolean(e.todayCheck));
 
   return (
-    <div className="stack-lg">
-      <section className="card summary-card">
-        <div className="summary-top">
-          <div>
-            <p className="summary-date">{formatTodayLongID(today)}</p>
-            <h2 className="section-title">Cek Stok Hari Ini</h2>
+    <div className="tab-view">
+      {/* Sticky bar: progres ringkas + pencarian + Scan + filter cepat */}
+      <div className="tab-sticky-bar">
+        <div className="sticky-progress-row">
+          <div className="sticky-progress-info">
+            <span className="sticky-date">{formatTodayLongID(today)}</span>
+            {hasGroupedItems &&
+              (akhirPekan ? (
+                <span className="sticky-tag sticky-tag-muted">
+                  Libur ({nextWorkday?.grup || 'G1'})
+                </span>
+              ) : (
+                <>
+                  <span className="grup-pill">{grupHariIni || 'G1'}</span>
+                  {showMondayRbtLabel && (
+                    <span className="grup-pill grup-pill-rbt">+RBT</span>
+                  )}
+                </>
+              ))}
+            {modePegangan && <span className="sticky-tag">Pegangan</span>}
+            {categorized.sisaRbtCount > 0 && (
+              <span className="sticky-tag sticky-tag-warn num">
+                {categorized.sisaRbtCount} RBT
+              </span>
+            )}
           </div>
-          <div className="summary-counter num">
+          <div className="sticky-counter num" aria-label="Progres cek hari ini">
             <strong>{categorized.wajibCheckedCount}</strong>/
             {categorized.wajibTotal}
           </div>
         </div>
 
-        {modePegangan && (
-          <div className="pegangan-mode-banner">
-            <span className="pegangan-pill">Mode Pegangan</span>
-            <span>
-              Fokus <strong className="num">{scopeItems.length}</strong>{' '}
-              pegangan dari <strong className="num">{items.length}</strong>{' '}
-              total item
-            </span>
-          </div>
-        )}
-
-        {hasGroupedItems && (
-          <div
-            className={`grup-today-banner ${
-              akhirPekan ? 'grup-today-banner-weekend' : ''
-            }`}
-          >
-            {akhirPekan ? (
-              <span className="grup-today-banner-row">
-                <span>
-                  Hari ini libur (akhir pekan) — grup hari kerja berikutnya{' '}
-                  <strong>{nextWorkday?.grup || 'G1'}</strong>
-                  {nextWorkday?.tanggal && (
-                    <> ({formatDateID(nextWorkday.tanggal)})</>
-                  )}
-                </span>
-                {categorized.sisaRbtCount > 0 && (
-                  <span className="grup-banner-sisa-rbt">
-                    · {categorized.sisaRbtCount} sisa RBT
-                  </span>
-                )}
-              </span>
-            ) : (
-              <span className="grup-today-banner-row">
-                <span>Grup hari ini:</span>
-                <span className="grup-pill grup-pill-lg">
-                  {grupHariIni || 'G1'}
-                </span>
-                {showMondayRbtLabel && (
-                  <span className="grup-pill grup-pill-lg grup-pill-rbt-lg">
-                    + RBT
-                  </span>
-                )}
-                {categorized.sisaRbtCount > 0 && (
-                  <span className="grup-banner-sisa-rbt">
-                    · {categorized.sisaRbtCount} sisa RBT
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
-        )}
-
         {(!hasGroupedItems || categorized.wajibTotal > 0) && (
-          <div className="progress-track" aria-hidden="true">
+          <div className="progress-track progress-track-thin" aria-hidden="true">
             <div
               className="progress-fill"
               style={{ width: `${progressPct}%` }}
@@ -697,118 +872,87 @@ export default function HariIniTab({
           </div>
         )}
 
-        {!hasGroupedItems ? (
-          <p className="muted-text">
-            {items.length === 0
-              ? 'Belum ada item yang terdaftar.'
-              : modePegangan
-                ? categorized.wajibCheckedCount === categorized.wajibTotal
-                  ? `Mantap! Semua ${categorized.wajibTotal} item pegangan hari ini sudah dicek (dari total ${items.length} item). Masih bisa dikoreksi kalau ada perubahan.`
-                  : `${categorized.wajibTotal - categorized.wajibCheckedCount} item pegangan lagi belum dicek hari ini (${scopeItems.length} pegangan dari ${items.length} total item).`
-                : categorized.wajibCheckedCount === items.length
-                  ? 'Mantap! Semua item hari ini sudah dicek. Masih bisa dikoreksi kalau ada perubahan.'
-                  : `${items.length - categorized.wajibCheckedCount} item lagi belum dicek hari ini.`}
-            {categorized.extraCheckedCount > 0 && (
-              <>
-                {' '}
-                +{categorized.extraCheckedCount} item di luar daftar juga sudah
-                dicek hari ini.
-              </>
-            )}
-          </p>
-        ) : (
-          <p className="muted-text">
-            {categorized.wajibTotal === 0
-              ? modePegangan
-                ? `Tidak ada item pegangan wajib dicek hari ini (${scopeItems.length} pegangan dari ${items.length} total item).`
-                : `Tidak ada item wajib dicek hari ini. Total seluruh item: ${items.length}.`
-              : categorized.wajibCheckedCount === categorized.wajibTotal
-                ? modePegangan
-                  ? `Mantap! Semua ${categorized.wajibTotal} item pegangan di daftar hari ini sudah dicek (${scopeItems.length} pegangan dari ${items.length} total item).`
-                  : `Mantap! Semua ${categorized.wajibTotal} item daftar hari ini sudah dicek (total ${items.length} item).`
-                : modePegangan
-                  ? `${categorized.wajibTotal - categorized.wajibCheckedCount} item pegangan lagi dari daftar hari ini (${scopeItems.length} pegangan dari ${items.length} total item).`
-                  : `${categorized.wajibTotal - categorized.wajibCheckedCount} item lagi dari daftar hari ini (total ${items.length} item).`}
-            {categorized.extraCheckedCount > 0 && (
-              <>
-                {' '}
-                +{categorized.extraCheckedCount} item di luar daftar juga sudah
-                dicek hari ini.
-              </>
-            )}
-          </p>
-        )}
+        <div className="sticky-action-row">
+          <div className="field sticky-search-field">
+            <input
+              type="search"
+              placeholder="Cari item, kode, barcode…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Cari item hari ini"
+              autoComplete="off"
+            />
+          </div>
+          <BarcodeScanner
+            items={items}
+            onFoundItem={handleFoundScannedItem}
+            onLinkBarcode={onLinkBarcode}
+            buttonLabel="Scan"
+            compact
+            disabled={loading && items.length === 0}
+          />
+        </div>
 
+        {items.length > 0 && (
+          <div
+            className="quick-chip-bar"
+            role="group"
+            aria-label="Filter status cek hari ini"
+          >
+            {[
+              { id: 'semua', label: 'Semua', count: filterCounts.semua },
+              { id: 'belum', label: 'Belum', count: filterCounts.belum },
+              { id: 'selisih', label: 'Selisih', count: filterCounts.selisih },
+              { id: 'pas', label: 'Pas', count: filterCounts.pas },
+            ].map((chip) => {
+              const active = statusFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`quick-chip ${active ? 'active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setStatusFilter(chip.id);
+                    if (chip.id === 'pas' || chip.id === 'selisih') {
+                      collapse.clearOverride('sudah_dicek');
+                    }
+                  }}
+                >
+                  <span>{chip.label}</span>
+                  <span className="quick-chip-count num">{chip.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="stack-sm">
         {!hasGroupedItems && scopeItems.length > 0 && (
-          <div className="grup-invite-box">
-            <p className="small-note">
-              <strong>Mau cek stok lebih ringan?</strong> Bagi{' '}
-              {modePegangan ? (
-                <>
-                  <strong className="num">{scopeItems.length}</strong> item
-                  pegangan
-                </>
-              ) : (
-                'item'
-              )}{' '}
-              ke beberapa grup di tab Item supaya tiap hari kerja cukup cek 1
-              grup secara bergilir.
-            </p>
+          <div className="inline-hint-bar">
+            <span className="muted-text small-note">
+              Bagi grup biar cek harian lebih ringan.
+            </span>
             <button
               type="button"
-              className="btn btn-secondary btn-block"
+              className="btn btn-secondary btn-compact-inline"
               onClick={onGoToItems}
             >
-              Buka Tab Item
+              Atur Grup
             </button>
           </div>
         )}
-      </section>
 
-      <BarcodeScanner
-        items={items}
-        onFoundItem={handleFoundScannedItem}
-        onLinkBarcode={onLinkBarcode}
-        disabled={loading && items.length === 0}
-      />
-
-      {scanFeedback && (() => {
-        const scanOut = getItemOut(
-          scanFeedback.sysPkg,
-          scanFeedback.sysFrc,
-          scanFeedback.availPkg,
-          scanFeedback.availFrc
-        );
-        return (
+        {scanFeedback && (
           <div className="alert alert-success alert-dismissible" role="status">
-            <div>
-              <div>
-                <strong>
-                  {scanFeedback.newlyLinked
-                    ? 'Barcode ditautkan & ketemu:'
-                    : 'Hasil scan ketemu:'}
-                </strong>{' '}
-                {scanFeedback.name}
-                {scanFeedback.code ? ` (${scanFeedback.code})` : ''}
-              </div>
-              <div className="scan-banner-stock num">
-                OnHand/Komp:{' '}
-                <strong>
-                  {formatPkgFrc(scanFeedback.sysPkg, scanFeedback.sysFrc, true)}
-                </strong>
-                {' · '}Avail:{' '}
-                <strong>
-                  {formatPkgFrc(
-                    scanFeedback.availPkg,
-                    scanFeedback.availFrc,
-                    true
-                  )}
-                </strong>
-                {' · '}Keluar:{' '}
-                <strong>{formatPkgFrc(scanOut.pkg, scanOut.frc, true)}</strong>{' '}
-                <span className="scan-banner-unit">(PKG/FRC)</span>
-              </div>
-            </div>
+            <span>
+              <strong>
+                {scanFeedback.newlyLinked ? 'Ditautkan:' : 'Hasil scan:'}
+              </strong>{' '}
+              {scanFeedback.name}
+              {scanFeedback.code ? ` (${scanFeedback.code})` : ''}
+            </span>
             <button
               type="button"
               className="btn-inline-close"
@@ -820,389 +964,234 @@ export default function HariIniTab({
               Tutup
             </button>
           </div>
-        );
-      })()}
+        )}
 
-      {lastFeedback && (
-        <div className="alert alert-success" role="status">
-          Cek <strong>{lastFeedback.itemName}</strong> tersimpan:{' '}
-          <strong>{lastFeedback.status.label}</strong> (PKG/FRC)
-        </div>
-      )}
-
-      {loading && items.length === 0 ? (
-        <div className="card empty-state">
-          <p className="muted-text">Lagi muat data stok hari ini...</p>
-        </div>
-      ) : items.length === 0 ? (
-        <div className="card empty-state stack-md">
-          <div>
-            <p className="empty-title">Belum ada item buat dicek</p>
-            <p className="muted-text">
-              Tambah dulu barang-barang gudangmu di tab Item, nanti otomatis
-              muncul di sini setiap hari.
-            </p>
+        {lastFeedback && (
+          <div className="alert alert-success alert-dismissible" role="status">
+            <span>
+              Tersimpan: <strong>{lastFeedback.itemName}</strong> (
+              <strong>{lastFeedback.status.label}</strong>)
+            </span>
+            <button
+              type="button"
+              className="btn-inline-close"
+              onClick={() => setLastFeedback(null)}
+            >
+              Tutup
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-block"
-            onClick={onGoToItems}
-          >
-            Buka Tab Item
-          </button>
-        </div>
-      ) : (
-        <>
-          {(items.length > 4 || modePegangan || hasGroupedItems) && (
-            <div className="field">
-              <input
-                type="search"
-                placeholder={
-                  hasGroupedItems || modePegangan
-                    ? 'Cari item apa saja (nama, kode, grup, barcode)...'
-                    : 'Cari item buat dicek...'
-                }
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Cari item hari ini"
-              />
-            </div>
-          )}
+        )}
 
-          {showPinnedScanned && (
-            <section className="stack-sm">
-              <div className="section-head">
-                <h3 className="section-title">
-                  Hasil Scan (Di Luar Daftar Hari Ini)
-                </h3>
-              </div>
-              <CheckItemCard
-                key={pinnedScannedOutsideEntry.item.id}
-                item={pinnedScannedOutsideEntry.item}
-                todayCheck={pinnedScannedOutsideEntry.todayCheck}
-                priorInfo={null}
-                tertinggalInfo={null}
-                isOutside
-                onSave={handleSaveCheck}
-                isScanHighlighted={
-                  highlightedItemId === pinnedScannedOutsideEntry.item.id
-                }
-                scanHighlightMeta={
-                  scanFeedback?.itemId === pinnedScannedOutsideEntry.item.id
-                    ? scanFeedback
-                    : null
-                }
-              />
-            </section>
-          )}
-
-          {visiblePriorities.length > 0 && (
-            <section className="priority-section stack-sm">
-              <div className="section-head">
-                <h3 className="section-title priority-heading">
-                  Prioritas cek ulang ({visiblePriorities.length})
-                </h3>
-              </div>
+        {loading && items.length === 0 ? (
+          <div className="card empty-state">
+            <p className="muted-text">Memuat data stok…</p>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="card empty-state stack-md">
+            <div>
+              <p className="empty-title">Belum ada item</p>
               <p className="muted-text">
-                Item ini cek terakhirnya sebelum hari ini masih selisih dan hari
-                ini belum dicek lagi.
+                Tambah barang dulu di tab Item supaya muncul di sini.
               </p>
-              <div className="stack-sm">
-                {visiblePriorities.map(({ item, priorInfo }) => (
-                  <CheckItemCard
-                    key={item.id}
-                    item={item}
-                    todayCheck={
-                      categorized.todayChecksByItem.get(item.id) || null
-                    }
-                    priorInfo={priorInfo}
-                    tertinggalInfo={null}
-                    isOutside={false}
-                    onSave={handleSaveCheck}
-                    isScanHighlighted={highlightedItemId === item.id}
-                    scanHighlightMeta={
-                      scanFeedback?.itemId === item.id ? scanFeedback : null
-                    }
-                  />
-                ))}
-              </div>
-            </section>
-          )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              onClick={onGoToItems}
+            >
+              Buka Tab Item
+            </button>
+          </div>
+        ) : (
+          <>
+            {showPinnedScanned && (
+              <section className="fold-section fold-section-default is-open">
+                <div className="fold-static-head">
+                  <span className="fold-title">Hasil Scan (Luar Daftar)</span>
+                </div>
+                <div className="compact-list">
+                  {renderCheckRow({
+                    item: pinnedScannedOutsideEntry.item,
+                    todayCheck: pinnedScannedOutsideEntry.todayCheck,
+                    isOutside: true,
+                  })}
+                </div>
+              </section>
+            )}
 
-          {!hasGroupedItems ? (
-            <>
-              {(visibleRegulars.length > 0 ||
-                visiblePriorities.length > 0 ||
-                (visibleOutside.length === 0 && !showPinnedScanned)) && (
-                <section className="stack-sm">
-                  <div className="section-head">
-                    <h3 className="section-title">
-                      {modePegangan
-                        ? visiblePriorities.length > 0
-                          ? `Item Pegangan Lainnya (${visibleRegulars.length})`
-                          : `Daftar Item Pegangan (${visibleRegulars.length})`
-                        : visiblePriorities.length > 0
-                          ? `Item Lainnya (${visibleRegulars.length})`
-                          : `Daftar Item (${visibleRegulars.length})`}
-                    </h3>
-                  </div>
-
-                  {visibleRegulars.length === 0 &&
-                  visiblePriorities.length === 0 ? (
-                    <div className="card empty-state">
-                      <p className="empty-title">Item nggak ketemu</p>
-                      <p className="muted-text">
-                        Coba hapus atau ganti kata pencarianmu.
-                      </p>
-                    </div>
-                  ) : visibleRegulars.length === 0 ? (
-                    <div className="card empty-state">
-                      <p className="muted-text">
-                        Semua item yang cocok sedang ada di daftar Prioritas cek
-                        ulang di atas.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="stack-sm">
-                      {visibleRegulars.map(({ item, todayCheck }) => (
-                        <CheckItemCard
-                          key={item.id}
-                          item={item}
-                          todayCheck={todayCheck}
-                          priorInfo={null}
-                          tertinggalInfo={null}
-                          isOutside={false}
-                          onSave={handleSaveCheck}
-                          isScanHighlighted={highlightedItemId === item.id}
-                          scanHighlightMeta={
-                            scanFeedback?.itemId === item.id
-                              ? scanFeedback
-                              : null
-                          }
-                        />
-                      ))}
-                    </div>
+            {visiblePriorities.length > 0 && (
+              <CollapsibleSection
+                title="Prioritas cek ulang"
+                subtitle="Cek terakhir selisih"
+                count={visiblePriorities.length}
+                variant="priority"
+                open={isSectionOpen('prioritas', true)}
+                onToggle={() => toggleSection('prioritas', true)}
+              >
+                <div className="compact-list">
+                  {visiblePriorities.map(({ item, priorInfo }) =>
+                    renderCheckRow({
+                      item,
+                      todayCheck:
+                        categorized.todayChecksByItem.get(item.id) || null,
+                      priorInfo,
+                    })
                   )}
-                </section>
-              )}
-            </>
-          ) : (
-            <>
-              {visibleSisa.length > 0 && (
-                <section className="sisa-section stack-sm">
-                  <div className="section-head">
-                    <h3 className="section-title sisa-heading">
-                      Sisa belum kecek ({visibleSisa.length})
-                    </h3>
-                  </div>
-                  <p className="muted-text">
-                    Item dari daftar wajib hari sebelumnya yang belum sempat
-                    dicek (termasuk sisa RBT minggu ini). Bakal tetap muncul di
-                    sini sampai selesai dicek.
-                  </p>
-                  <div className="stack-sm">
-                    {visibleSisa.map(({ item, sisaInfo }) => (
-                      <CheckItemCard
-                        key={item.id}
-                        item={item}
-                        todayCheck={null}
-                        priorInfo={null}
-                        sisaInfo={sisaInfo}
-                        tertinggalInfo={null}
-                        isOutside={false}
-                        onSave={handleSaveCheck}
-                        isScanHighlighted={highlightedItemId === item.id}
-                        scanHighlightMeta={
-                          scanFeedback?.itemId === item.id ? scanFeedback : null
-                        }
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
+                </div>
+              </CollapsibleSection>
+            )}
 
-              {visibleTodayGroup.length > 0 && (
-                <section className="stack-sm">
-                  <div className="section-head">
-                    <h3 className="section-title">
-                      Grup Hari Ini: {grupHariIni}
-                      {showMondayRbtLabel ? ' + RBT' : ''} (
-                      {visibleTodayGroup.length})
-                    </h3>
-                  </div>
-                  <div className="stack-sm">
-                    {visibleTodayGroup.map(({ item }) => (
-                      <CheckItemCard
-                        key={item.id}
-                        item={item}
-                        todayCheck={null}
-                        priorInfo={null}
-                        sisaInfo={null}
-                        tertinggalInfo={null}
-                        isOutside={false}
-                        onSave={handleSaveCheck}
-                        isScanHighlighted={highlightedItemId === item.id}
-                        scanHighlightMeta={
-                          scanFeedback?.itemId === item.id ? scanFeedback : null
-                        }
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
+            {hasGroupedItems ? (
+              <>
+                {visibleSisa.length > 0 && (
+                  <CollapsibleSection
+                    title="Sisa belum kecek"
+                    subtitle="Bawaan hari sebelumnya"
+                    count={visibleSisa.length}
+                    variant="sisa"
+                    open={isSectionOpen('sisa', true)}
+                    onToggle={() => toggleSection('sisa', true)}
+                  >
+                    <div className="compact-list">
+                      {visibleSisa.map(({ item, sisaInfo }) =>
+                        renderCheckRow({ item, sisaInfo })
+                      )}
+                    </div>
+                  </CollapsibleSection>
+                )}
 
-              {visibleTertinggal.length > 0 && (
-                <section className="tertinggal-section stack-sm">
-                  <div className="section-head">
-                    <h3 className="section-title tertinggal-heading">
-                      Tertinggal &gt; {DEFAULT_BATAS_TERTINGGAL} hari (
-                      {visibleTertinggal.length})
-                    </h3>
-                  </div>
-                  <p className="muted-text">
-                    Item di luar grup hari ini yang belum dicek lebih dari{' '}
-                    {DEFAULT_BATAS_TERTINGGAL} hari.
-                  </p>
-                  <div className="stack-sm">
-                    {visibleTertinggal.map(({ item, tertinggalInfo }) => (
-                      <CheckItemCard
-                        key={item.id}
-                        item={item}
-                        todayCheck={null}
-                        priorInfo={null}
-                        tertinggalInfo={tertinggalInfo}
-                        isOutside={false}
-                        onSave={handleSaveCheck}
-                        isScanHighlighted={highlightedItemId === item.id}
-                        scanHighlightMeta={
-                          scanFeedback?.itemId === item.id ? scanFeedback : null
-                        }
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
+                {visibleTodayGroup.length > 0 && (
+                  <CollapsibleSection
+                    title={`Grup hari ini: ${grupHariIni}${
+                      showMondayRbtLabel ? ' + RBT' : ''
+                    }`}
+                    count={visibleTodayGroup.length}
+                    variant="default"
+                    open={isSectionOpen('grup_hari_ini', true)}
+                    onToggle={() => toggleSection('grup_hari_ini', true)}
+                  >
+                    <div className="compact-list">
+                      {visibleTodayGroup.map(({ item }) =>
+                        renderCheckRow({ item })
+                      )}
+                    </div>
+                  </CollapsibleSection>
+                )}
 
-              {visibleCheckedToday.length > 0 && (
-                <section className="stack-sm">
-                  <div className="section-head">
-                    <h3 className="section-title">
-                      Sudah dicek hari ini ({visibleCheckedToday.length})
-                    </h3>
-                  </div>
-                  <div className="stack-sm">
-                    {visibleCheckedToday.map(
-                      ({ item, todayCheck, isOutside }) => (
-                        <CheckItemCard
-                          key={item.id}
-                          item={item}
-                          todayCheck={todayCheck}
-                          priorInfo={null}
-                          tertinggalInfo={null}
-                          isOutside={isOutside}
-                          onSave={handleSaveCheck}
-                          isScanHighlighted={highlightedItemId === item.id}
-                          scanHighlightMeta={
-                            scanFeedback?.itemId === item.id
-                              ? scanFeedback
-                              : null
-                          }
-                        />
-                      )
+                {visibleTertinggal.length > 0 && (
+                  <CollapsibleSection
+                    title={`Tertinggal > ${DEFAULT_BATAS_TERTINGGAL} hari`}
+                    count={visibleTertinggal.length}
+                    variant="tertinggal"
+                    open={isSectionOpen('tertinggal', true)}
+                    onToggle={() => toggleSection('tertinggal', true)}
+                  >
+                    <div className="compact-list">
+                      {visibleTertinggal.map(({ item, tertinggalInfo }) =>
+                        renderCheckRow({ item, tertinggalInfo })
+                      )}
+                    </div>
+                  </CollapsibleSection>
+                )}
+              </>
+            ) : (
+              visibleRegularUnchecked.length > 0 && (
+                <CollapsibleSection
+                  title={
+                    modePegangan ? 'Item pegangan belum dicek' : 'Belum dicek'
+                  }
+                  count={visibleRegularUnchecked.length}
+                  variant="default"
+                  open={isSectionOpen('daftar_belum', true)}
+                  onToggle={() => toggleSection('daftar_belum', true)}
+                >
+                  <div className="compact-list">
+                    {visibleRegularUnchecked.map(({ item, todayCheck }) =>
+                      renderCheckRow({ item, todayCheck })
                     )}
                   </div>
-                </section>
-              )}
+                </CollapsibleSection>
+              )
+            )}
 
-              {query.length > 0 && totalVisibleInGroupedMode === 0 && (
-                <div className="card empty-state">
-                  <p className="empty-title">Item nggak ketemu</p>
-                  <p className="muted-text">
-                    Coba hapus atau ganti kata pencarianmu.
-                  </p>
-                </div>
-              )}
-
-              {query.length === 0 &&
-                !showPinnedScanned &&
-                visiblePriorities.length === 0 &&
-                visibleSisa.length === 0 &&
-                visibleTodayGroup.length === 0 &&
-                visibleTertinggal.length === 0 &&
-                visibleCheckedToday.length === 0 && (
-                  <div className="card empty-state">
-                    <p className="empty-title">
-                      {akhirPekan
-                        ? 'Hari ini akhir pekan (libur)'
-                        : modePegangan
-                          ? 'Tidak ada item pegangan wajib di daftar hari ini'
-                          : 'Tidak ada item wajib di daftar hari ini'}
-                    </p>
-                    <p className="muted-text">
-                      {akhirPekan
-                        ? `Daftar grup tidak wajib di akhir pekan. Kamu tetap bisa scan barcode, cari item, atau buka semua item di bawah.`
-                        : `Belum ada item di grup ${grupHariIni}${showMondayRbtLabel ? ' / RBT' : ''} dan tidak ada item prioritas, sisa, atau tertinggal.`}
-                    </p>
-                  </div>
-                )}
-            </>
-          )}
-
-          {shouldRenderOutside && visibleOutside.length > 0 && (
-            <section className="stack-sm">
-              <div className="section-head">
-                <h3 className="section-title">
-                  {!hasGroupedItems && modePegangan
-                    ? `Item bukan pegangan — di luar daftar (${visibleOutside.length})`
-                    : `Item di luar daftar hari ini (${visibleOutside.length})`}
-                </h3>
-              </div>
-              <div className="stack-sm">
-                {visibleOutside.map(({ item, todayCheck }) => (
-                  <CheckItemCard
-                    key={item.id}
-                    item={item}
-                    todayCheck={todayCheck || null}
-                    priorInfo={null}
-                    tertinggalInfo={null}
-                    isOutside
-                    onSave={handleSaveCheck}
-                    isScanHighlighted={highlightedItemId === item.id}
-                    scanHighlightMeta={
-                      scanFeedback?.itemId === item.id ? scanFeedback : null
-                    }
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {query.length === 0 && remainingOutsideList.length > 0 && (
-            <div className="card outside-toggle-card stack-sm">
-              <p className="muted-text small-note">
-                {!hasGroupedItems && modePegangan
-                  ? showAllOutside
-                    ? `Sedang menampilkan ${remainingOutsideList.length} item bukan pegangan di luar daftar wajib.`
-                    : `Ada ${remainingOutsideList.length} item bukan pegangan yang tidak masuk daftar wajib hari ini. Pakai pencarian, scan barcode, atau buka daftar di bawah.`
-                  : showAllOutside
-                    ? `Sedang menampilkan ${remainingOutsideList.length} item di luar daftar hari ini.`
-                    : `Ada ${remainingOutsideList.length} item lain di luar daftar hari ini yang disembunyikan biar halaman tetap ringan. Pakai pencarian, scan barcode, atau buka semua di bawah.`}
-              </p>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => setShowAllOutside((v) => !v)}
+            {visibleCheckedToday.length > 0 && (
+              <CollapsibleSection
+                title="Sudah dicek"
+                badge={
+                  <span className="badge badge-compact badge-pas">Selesai</span>
+                }
+                count={visibleCheckedToday.length}
+                variant="done"
+                open={isSectionOpen('sudah_dicek', false)}
+                onToggle={() => toggleSection('sudah_dicek', false)}
               >
-                {showAllOutside
-                  ? 'Sembunyikan item di luar daftar'
-                  : !hasGroupedItems && modePegangan
-                    ? `Tampilkan item bukan pegangan (+${remainingOutsideList.length})`
-                    : `Tampilkan semua item (+${remainingOutsideList.length})`}
-              </button>
-            </div>
-          )}
-        </>
-      )}
+                <div className="compact-list">
+                  {visibleCheckedToday.map(
+                    ({ item, todayCheck, isOutside }) =>
+                      renderCheckRow({
+                        item,
+                        todayCheck,
+                        isOutside: Boolean(isOutside),
+                      })
+                  )}
+                </div>
+              </CollapsibleSection>
+            )}
+
+            {visibleOutside.length > 0 && (
+              <CollapsibleSection
+                title={
+                  !hasGroupedItems && modePegangan
+                    ? 'Bukan pegangan (di luar daftar)'
+                    : 'Di luar daftar hari ini'
+                }
+                count={visibleOutside.length}
+                badge={
+                  allOutsideChecked ? (
+                    <span className="badge badge-compact badge-pas">
+                      Selesai
+                    </span>
+                  ) : null
+                }
+                variant="default"
+                open={isSectionOpen('di_luar', false)}
+                onToggle={() => toggleSection('di_luar', false)}
+              >
+                <div className="compact-list">
+                  {visibleOutside.map(({ item, todayCheck }) =>
+                    renderCheckRow({
+                      item,
+                      todayCheck: todayCheck || null,
+                      isOutside: true,
+                    })
+                  )}
+                </div>
+              </CollapsibleSection>
+            )}
+
+            {totalVisibleAny === 0 && (
+              <div className="card empty-state">
+                <p className="empty-title">
+                  {query.length > 0
+                    ? 'Item nggak ketemu'
+                    : statusFilter !== 'semua'
+                      ? 'Nggak ada item di filter ini'
+                      : akhirPekan
+                        ? 'Akhir pekan (libur)'
+                        : 'Daftar hari ini kosong'}
+                </p>
+                <p className="muted-text">
+                  {query.length > 0 || statusFilter !== 'semua'
+                    ? 'Coba ubah pencarian atau ganti chip filter.'
+                    : akhirPekan
+                      ? 'Tetap bisa scan barcode atau cari item di atas.'
+                      : 'Semua sudah beres atau belum ada item di grup hari ini.'}
+                </p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

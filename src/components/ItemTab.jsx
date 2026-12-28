@@ -32,7 +32,13 @@ import {
   isPegangan,
   parseDaftarKode,
 } from '../lib/pegangan';
+import { useSessionCollapseMap } from '../lib/collapseStorage';
+import CollapsibleSection, {
+  ChevronIcon,
+  SmoothCollapse,
+} from './CollapsibleSection';
 
+const COLLAPSE_STORAGE_KEY = 'cek-stok:collapse:item';
 const PREVIEW_LIMIT = 15;
 const MISSING_CODES_LIMIT = 15;
 const ALL_GRUP_OPTIONS = daftarGrup(MAX_JUMLAH_GRUP);
@@ -66,6 +72,11 @@ export default function ItemTab({
   );
   const safeAnchorDateSetting = settings?.anchor_date || null;
 
+  const collapse = useSessionCollapseMap(COLLAPSE_STORAGE_KEY);
+
+  // State accordion baris item (satu terbuka dalam satu waktu)
+  const [openItemId, setOpenItemId] = useState(null);
+
   // State Grup Cek Bergilir
   const [selectedJumlahGrup, setSelectedJumlahGrup] = useState(
     safeJumlahGrupSetting
@@ -94,6 +105,7 @@ export default function ItemTab({
     setAnchorDateInput(safeAnchorDateSetting || effectiveToday);
     setAnchorGrupInput(String(safeAnchorGrupSetting));
   }, [safeAnchorDateSetting, safeAnchorGrupSetting, effectiveToday]);
+
   // State Import MONTOK PDF
   const pdfInputRef = useRef(null);
   const [parsingPdf, setParsingPdf] = useState(false);
@@ -104,6 +116,7 @@ export default function ItemTab({
   const [includeNewItems, setIncludeNewItems] = useState(false);
   const [showAllPreview, setShowAllPreview] = useState(false);
 
+  // State Tambah Item
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [newGrup, setNewGrup] = useState('');
@@ -172,18 +185,15 @@ export default function ItemTab({
     [cekScopeItems]
   );
 
-  // Bersihkan pratinjau pembagian grup jika cakupan item berubah
   useEffect(() => {
     setGrupPreview(null);
   }, [scopeSignature]);
 
-  // Pratinjau analisis tandai pegangan dari daftar kode
   const bulkAnalysis = useMemo(() => {
     if (!bulkPreviewCodes) return null;
     return analisisTandaiKode(items, bulkPreviewCodes);
   }, [items, bulkPreviewCodes]);
 
-  // Ringkasan distribusi grup item dalam cakupan cek saat ini
   const grupDistribution = useMemo(() => {
     const counts = new Map();
     for (const g of daftarGrup(safeJumlahGrupSetting)) {
@@ -210,7 +220,6 @@ export default function ItemTab({
     return { entries, rbtCount, unassignedCount };
   }, [cekScopeItems, safeJumlahGrupSetting]);
 
-  // Grup hari ini menurut pengaturan tersimpan
   const todayIsWeekend = isAkhirPekan(effectiveToday);
   const todayIsMonday = !todayIsWeekend && isSenin(effectiveToday);
   const todayGrupCurrent = useMemo(
@@ -245,7 +254,6 @@ export default function ItemTab({
     ]
   );
 
-  // Ringkasan pratinjau pembagian grup otomatis
   const grupPreviewSummary = useMemo(() => {
     if (!grupPreview) return null;
     const grouped = new Map();
@@ -273,6 +281,7 @@ export default function ItemTab({
       assignments,
       rbtExcludedCount: rbtScopeCount,
     });
+    collapse.setOpen('grup', true);
   }
 
   function handlePreviewBulkPegangan() {
@@ -287,6 +296,7 @@ export default function ItemTab({
     }
     setBulkPreviewCodes(parsedCodes);
     setShowAllMissingCodes(false);
+    collapse.setOpen('pegangan', true);
   }
 
   function handleCancelBulkPegangan() {
@@ -351,7 +361,7 @@ export default function ItemTab({
     } catch (err) {
       setPeganganItemErrors((prev) => ({
         ...prev,
-        [item.id]: `Gagal ubah status pegangan: ${err?.message || 'terjadi kesalahan'}`,
+        [item.id]: `Gagal ubah pegangan: ${err?.message || 'terjadi kesalahan'}`,
       }));
     } finally {
       setTogglingPeganganIds((prev) => {
@@ -440,19 +450,16 @@ export default function ItemTab({
     );
 
     if (updatedTodayGrup) {
-      setRotationSuccess(
-        `Pengaturan rotasi tersimpan! Grup hari ini: ${updatedTodayGrup}.`
-      );
+      setRotationSuccess(`Rotasi tersimpan. Grup hari ini: ${updatedTodayGrup}.`);
     } else if (nextInfo) {
       setRotationSuccess(
-        `Pengaturan rotasi tersimpan! Hari ini akhir pekan — hari kerja berikutnya (${formatDateID(nextInfo.tanggal)}): ${nextInfo.grup}.`
+        `Rotasi tersimpan. Hari ini akhir pekan, hari kerja berikutnya (${formatDateID(nextInfo.tanggal)}): ${nextInfo.grup}.`
       );
     } else {
-      setRotationSuccess('Pengaturan rotasi berhasil disimpan.');
+      setRotationSuccess('Pengaturan rotasi tersimpan.');
     }
   }
 
-  // Hitung pratinjau MONTOK terhadap daftar item saat ini
   const previewAnalysis = useMemo(() => {
     if (!montokPreview) return null;
 
@@ -533,6 +540,7 @@ export default function ItemTab({
 
     setMontokError('');
     setMontokResult(null);
+    collapse.setOpen('montok', true);
 
     const lowerName = (file.name || '').toLowerCase();
     const isPdfType = file.type === 'application/pdf';
@@ -540,9 +548,7 @@ export default function ItemTab({
 
     if (!isPdfType && !isPdfName) {
       setMontokPreview(null);
-      setMontokError(
-        'File yang dipilih bukan PDF. Pilih file laporan MONTOK berformat .pdf ya.'
-      );
+      setMontokError('File bukan PDF. Pilih laporan MONTOK berformat .pdf ya.');
       return;
     }
 
@@ -554,7 +560,7 @@ export default function ItemTab({
       if (!parsedItems || parsedItems.length === 0) {
         setMontokPreview(null);
         setMontokError(
-          'Nggak ada baris item MONTOK yang terbaca dari file ini. Pastikan PDF yang dipilih benar-benar laporan MONITORING STOCK.'
+          'Nggak ada item MONTOK yang terbaca. Pastikan file adalah laporan MONITORING STOCK.'
         );
         return;
       }
@@ -568,19 +574,13 @@ export default function ItemTab({
     } catch (err) {
       setMontokPreview(null);
       if (err?.name === 'PasswordException') {
-        setMontokError(
-          'File PDF dikunci password, jadi nggak bisa dibaca. Buka kuncinya dulu lalu coba lagi ya.'
-        );
+        setMontokError('File PDF dikunci password. Buka kuncinya dulu ya.');
       } else if (err?.name === 'InvalidPDFException') {
-        setMontokError(
-          'File ini bukan PDF yang valid atau isinya rusak. Coba pilih file MONTOK aslinya lagi ya.'
-        );
+        setMontokError('File PDF tidak valid atau rusak. Pilih ulang filenya ya.');
       } else {
-        // Tampilkan detail error aslinya biar penyebabnya jelas, bukan
-        // menyalahkan file-nya padahal yang gagal bisa jadi browsernya.
         const detail = err?.message ? ` (${err.message})` : '';
         setMontokError(
-          `Gagal membaca PDF di browser ini${detail}. Coba muat ulang halaman lalu pilih filenya lagi; kalau tetap gagal, kabari detail error ini.`
+          `Gagal membaca PDF di browser ini${detail}. Muat ulang halaman lalu coba lagi.`
         );
       }
     } finally {
@@ -627,7 +627,7 @@ export default function ItemTab({
 
     if (updates.length === 0 && inserts.length === 0) {
       setMontokError(
-        'Belum ada item yang akan diubah. Centang "Tambahkan item baru juga" kalau mau memasukkan item baru.'
+        'Belum ada item yang diubah. Centang "Tambahkan item baru juga" bila mau input item baru.'
       );
       return;
     }
@@ -673,25 +673,25 @@ export default function ItemTab({
 
     const pkgParsed = parseNonNegInt(sysPkg, 0);
     if (!pkgParsed.ok) {
-      setFormError(`Stok OnHand/Komputer PKG: ${pkgParsed.error}`);
+      setFormError(`OnHand PKG: ${pkgParsed.error}`);
       return;
     }
 
     const frcParsed = parseNonNegInt(sysFrc, 0);
     if (!frcParsed.ok) {
-      setFormError(`Stok OnHand/Komputer FRC: ${frcParsed.error}`);
+      setFormError(`OnHand FRC: ${frcParsed.error}`);
       return;
     }
 
     const availPkgParsed = parseNonNegInt(availPkg, 0);
     if (!availPkgParsed.ok) {
-      setFormError(`Stok Available PKG: ${availPkgParsed.error}`);
+      setFormError(`Available PKG: ${availPkgParsed.error}`);
       return;
     }
 
     const availFrcParsed = parseNonNegInt(availFrc, 0);
     if (!availFrcParsed.ok) {
-      setFormError(`Stok Available FRC: ${availFrcParsed.error}`);
+      setFormError(`Available FRC: ${availFrcParsed.error}`);
       return;
     }
 
@@ -724,6 +724,19 @@ export default function ItemTab({
     setFormSuccess(`Item "${cleanName}" berhasil ditambah.`);
   }
 
+  function toggleRowOpen(itemId) {
+    setOpenItemId((prev) => {
+      const next = prev === itemId ? null : itemId;
+      if (next !== editingId) {
+        setEditingId(null);
+        setEditError('');
+      }
+      if (next !== confirmDeleteId) setConfirmDeleteId(null);
+      if (next !== confirmUnlinkId) setConfirmUnlinkId(null);
+      return next;
+    });
+  }
+
   function startEdit(item) {
     setConfirmDeleteId(null);
     setConfirmUnlinkId(null);
@@ -747,12 +760,12 @@ export default function ItemTab({
     setEditError('');
     const pkgParsed = parseNonNegInt(editPkg, 0);
     if (!pkgParsed.ok) {
-      setEditError(`OnHand/Komputer PKG: ${pkgParsed.error}`);
+      setEditError(`OnHand PKG: ${pkgParsed.error}`);
       return;
     }
     const frcParsed = parseNonNegInt(editFrc, 0);
     if (!frcParsed.ok) {
-      setEditError(`OnHand/Komputer FRC: ${frcParsed.error}`);
+      setEditError(`OnHand FRC: ${frcParsed.error}`);
       return;
     }
     const availPkgParsed = parseNonNegInt(editAvailPkg, 0);
@@ -797,6 +810,7 @@ export default function ItemTab({
     }
 
     setConfirmDeleteId(null);
+    if (openItemId === itemId) setOpenItemId(null);
   }
 
   async function handleConfirmUnlinkBarcode(itemId) {
@@ -857,1107 +871,1071 @@ export default function ItemTab({
     ? Math.max(0, previewAnalysis.rows.length - visiblePreviewRows.length)
     : 0;
 
+  // Auto-open saat ada proses/pratinjau aktif, selain itu tertutup default (ingat selama sesi)
+  const montokBusy = parsingPdf || importingMontok || Boolean(previewAnalysis);
+  const grupBusy = savingBagiGrup || Boolean(grupPreview) || savingRotation;
+  const peganganBusy = savingBulkPegangan || Boolean(bulkAnalysis);
+  const tambahBusy = savingNew;
+
+  const montokOpen = montokBusy || collapse.getOpen('montok', false);
+  const grupOpen = grupBusy || collapse.getOpen('grup', false);
+  const peganganOpen = peganganBusy || collapse.getOpen('pegangan', false);
+  const tambahOpen = tambahBusy || collapse.getOpen('tambah', false);
+
+  const grupSubtitle = todayIsWeekend
+    ? `Libur · lanjut ${nextWorkdayCurrent?.grup || 'G1'}`
+    : `Hari ini ${todayGrupCurrent || 'G1'}${todayIsMonday && rbtScopeCount > 0 ? ' + RBT' : ''} · ${safeJumlahGrupSetting} grup`;
+
+  const peganganSubtitle = modePegangan
+    ? `${peganganCount} dari ${items.length} item aktif`
+    : `Mode lama (semua ${items.length} item)`;
+
   return (
-    <div className="stack-lg">
-      <section className="card stack-md">
-        <div>
-          <h2 className="section-title">Import MONTOK</h2>
-          <p className="muted-text">
-            Pilih file PDF laporan MONITORING STOCK (MONTOK) buat update stok
-            OnHand/Komputer dan Available secara otomatis. Kamu bakal lihat
-            pratinjau dulu sebelum data berubah.
-          </p>
+    <div className="tab-view">
+      {/* Sticky bar: pencarian + filter pegangan */}
+      <div className="tab-sticky-bar">
+        <div className="field sticky-search-field">
+          <input
+            type="search"
+            placeholder="Cari nama, kode, grup, barcode…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Cari item"
+            autoComplete="off"
+          />
         </div>
 
-        <input
-          ref={pdfInputRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          className="sr-only-input"
-          onChange={handlePdfFileChange}
-          disabled={parsingPdf || importingMontok}
-          aria-label="Pilih file PDF MONTOK"
-        />
-
-        <button
-          type="button"
-          className={`btn btn-block ${
-            previewAnalysis ? 'btn-secondary' : 'btn-primary'
-          }`}
-          onClick={handlePickPdfClick}
-          disabled={parsingPdf || importingMontok}
+        <div
+          className="pegangan-filter-bar"
+          role="group"
+          aria-label="Filter item pegangan"
+          style={{
+            '--active-index':
+              peganganFilter === 'semua'
+                ? 0
+                : peganganFilter === 'pegangan'
+                  ? 1
+                  : 2,
+            '--segment-count': 3,
+          }}
         >
-          {parsingPdf
-            ? 'Lagi membaca PDF MONTOK...'
-            : previewAnalysis
-              ? 'Pilih File PDF Lain'
-              : 'Pilih File PDF MONTOK'}
-        </button>
-
-        {montokError && (
-          <div className="alert alert-error" role="alert">
-            {montokError}
-          </div>
-        )}
-
-        {montokResult && (() => {
-          const totalFailed =
-            montokResult.updateFailedCount + montokResult.insertFailedCount;
-          const hasErrors =
-            totalFailed > 0 ||
-            (montokResult.errors && montokResult.errors.length > 0);
-          const hasSuccess =
-            montokResult.updatedCount > 0 || montokResult.insertedCount > 0;
-          const alertClass = !hasErrors
-            ? 'alert-success'
-            : hasSuccess
-              ? 'alert-warn'
-              : 'alert-error';
-
-          return (
-            <div
-              className={`alert ${alertClass} stack-sm`}
-              role={hasErrors ? 'alert' : 'status'}
-            >
-              <div>
-                <strong>
-                  {!hasErrors
-                    ? 'Import MONTOK selesai!'
-                    : hasSuccess
-                      ? 'Import MONTOK selesai sebagian'
-                      : 'Import MONTOK gagal'}
-                </strong>
-                <div>
-                  Berhasil update: <strong>{montokResult.updatedCount}</strong>{' '}
-                  item
-                  {montokResult.updateFailedCount > 0 && (
-                    <> (gagal update: {montokResult.updateFailedCount})</>
-                  )}
-                  {' · '}
-                  Item baru ditambah:{' '}
-                  <strong>{montokResult.insertedCount}</strong>
-                  {montokResult.insertFailedCount > 0 && (
-                    <> (gagal tambah: {montokResult.insertFailedCount})</>
-                  )}
-                </div>
-              </div>
-
-              {montokResult.errors && montokResult.errors.length > 0 && (
-                <ul className="montok-error-list">
-                  {montokResult.errors.slice(0, 3).map((msg, idx) => (
-                    <li key={idx}>{msg}</li>
-                  ))}
-                  {montokResult.errors.length > 3 && (
-                    <li>
-                      ...dan {montokResult.errors.length - 3} error lainnya.
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
-          );
-        })()}
-
-        {previewAnalysis && (
-          <div className="inline-panel stack-md">
-            <div className="stack-sm">
-              <p className="inline-panel-title">
-                Pratinjau: {montokPreview.fileName}
-              </p>
-              <p className="muted-text small-note">
-                Stok OnHand/Komputer dan Available ikut diupdate dari MONTOK.
-              </p>
-
-              <div className="montok-stats-grid">
-                <div className="montok-stat-box">
-                  <span className="montok-stat-label">Terbaca di PDF</span>
-                  <strong className="montok-stat-val num">
-                    {previewAnalysis.totalCount}
-                  </strong>
-                </div>
-                <div className="montok-stat-box">
-                  <span className="montok-stat-label">Kode cocok</span>
-                  <strong className="montok-stat-val num">
-                    {previewAnalysis.matchedCount}
-                  </strong>
-                </div>
-                <div className="montok-stat-box">
-                  <span className="montok-stat-label">Item baru</span>
-                  <strong className="montok-stat-val num">
-                    {previewAnalysis.newCount}
-                  </strong>
-                </div>
-                <div className="montok-stat-box">
-                  <span className="montok-stat-label">Negatif (jadi 0)</span>
-                  <strong className="montok-stat-val num">
-                    {previewAnalysis.negativeCount}
-                  </strong>
-                </div>
-              </div>
-
-              {previewAnalysis.negativeCount > 0 && (
-                <div className="alert alert-warn" role="note">
-                  Ada <strong>{previewAnalysis.negativeCount}</strong> item
-                  dengan stok OnHand atau Available negatif di PDF. Saat
-                  disimpan, nilai negatif otomatis diubah jadi{' '}
-                  <strong>0</strong>.
-                </div>
-              )}
-            </div>
-
-            <div className="montok-preview-list">
-              {visiblePreviewRows.map((row) => (
-                <div key={row.code} className="montok-preview-row">
-                  <div className="montok-preview-head">
-                    <div className="montok-preview-ident">
-                      <span className="code-pill">{row.code}</span>
-                      <span className="montok-preview-name">{row.name}</span>
-                    </div>
-                    <span
-                      className={`badge ${
-                        row.isMatched ? 'badge-pas' : 'badge-lebih'
-                      }`}
-                    >
-                      {row.isMatched ? 'Cocok' : 'Baru'}
-                    </span>
-                  </div>
-                  <div className="montok-preview-stocks num">
-                    <div className="montok-preview-stock">
-                      OnHand:{' '}
-                      <strong>
-                        {row.onhandPkg} PKG / {row.onhandFrc} FRC
-                      </strong>
-                      {row.negativeOnHand && (
-                        <span className="montok-neg-note">
-                          {' '}
-                          (disimpan {row.safePkg} PKG / {row.safeFrc} FRC)
-                        </span>
-                      )}
-                    </div>
-                    <div className="montok-preview-stock">
-                      Available:{' '}
-                      <strong>
-                        {row.availPkg} PKG / {row.availFrc} FRC
-                      </strong>
-                      {row.negativeAvail && (
-                        <span className="montok-neg-note">
-                          {' '}
-                          (disimpan {row.safeAvailPkg} PKG / {row.safeAvailFrc}{' '}
-                          FRC)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {previewAnalysis.rows.length > PREVIEW_LIMIT && (
-              <div className="montok-more-row">
-                <span className="muted-text small-note">
-                  {hiddenPreviewCount > 0
-                    ? `Menampilkan ${visiblePreviewRows.length} dari ${previewAnalysis.totalCount} item (+${hiddenPreviewCount} item lainnya)`
-                    : `Menampilkan semua ${previewAnalysis.totalCount} item`}
-                </span>
-                <button
-                  type="button"
-                  className="btn-text-link"
-                  onClick={() => setShowAllPreview((v) => !v)}
-                  disabled={importingMontok}
-                >
-                  {hiddenPreviewCount > 0 ? 'Lihat semua' : 'Ringkas'}
-                </button>
-              </div>
-            )}
-
-            <label className="checkbox-row" htmlFor="montok-include-new">
-              <input
-                id="montok-include-new"
-                type="checkbox"
-                checked={includeNewItems}
-                onChange={(e) => setIncludeNewItems(e.target.checked)}
-                disabled={importingMontok || previewAnalysis.newCount === 0}
-              />
-              <span>
-                Tambahkan item baru juga ({previewAnalysis.newCount} item)
-              </span>
-            </label>
-
-            {previewAnalysis.matchedCount === 0 &&
-              !includeNewItems &&
-              previewAnalysis.newCount > 0 && (
-                <div className="alert alert-info" role="note">
-                  Belum ada kode yang cocok dengan daftar item kamu sekarang.
-                  Centang <strong>Tambahkan item baru juga</strong> kalau mau
-                  langsung tambah item dari PDF ini.
-                </div>
-              )}
-
-            <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                onClick={handleConfirmMontokImport}
-                disabled={!canConfirmMontok}
-              >
-                {importingMontok
-                  ? 'Lagi update stok...'
-                  : 'Update Stok dari MONTOK'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={handleCancelMontok}
-                disabled={importingMontok}
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="card pegangan-card stack-md">
-        <div className="stack-sm">
-          <div className="section-head">
-            <h2 className="section-title">Item Pegangan</h2>
-            <span
-              className={`badge ${
-                modePegangan ? 'badge-pegangan-active' : 'badge-done'
+          {[
+            { id: 'semua', label: 'Semua', count: items.length },
+            { id: 'pegangan', label: 'Pegangan', count: peganganCount },
+            { id: 'bukan', label: 'Bukan', count: nonPeganganCount },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`pegangan-filter-btn ${
+                peganganFilter === opt.id ? 'active' : ''
               }`}
+              aria-pressed={peganganFilter === opt.id}
+              onClick={() => setPeganganFilter(opt.id)}
             >
-              {modePegangan ? 'Mode Pegangan Aktif' : 'Mode Lama'}
-            </span>
-          </div>
-
-          {modePegangan ? (
-            <div className="pegangan-mode-box pegangan-mode-box-active">
-              <div className="pegangan-mode-count num">
-                <strong>{peganganCount}</strong> item pegangan dari{' '}
-                <strong>{items.length}</strong> total item
-              </div>
-              <p className="muted-text small-note">
-                Grup Cek Bergilir dan daftar wajib di tab Hari Ini hanya
-                menghitung item pegangan. Item bukan pegangan (
-                <span className="num">{nonPeganganCount}</span> item) tetap bisa
-                dicari atau discan barcode di luar daftar.
-              </p>
-            </div>
-          ) : (
-            <div className="pegangan-mode-box">
-              <div className="pegangan-mode-count">
-                Belum ada item pegangan (mode lama aktif)
-              </div>
-              <p className="muted-text small-note">
-                Saat ini semua <strong className="num">{items.length}</strong>{' '}
-                item dipakai untuk Grup Cek Bergilir dan tab Hari Ini. Begitu
-                minimal 1 item ditandai sebagai pegangan, daftar wajib otomatis
-                fokus ke item pegangan saja.
-              </p>
-            </div>
-          )}
+              <span>{opt.label}</span>
+              <span className="pegangan-filter-count num">{opt.count}</span>
+            </button>
+          ))}
         </div>
+      </div>
 
-        <hr className="grup-divider" />
-
-        <div className="stack-sm">
-          <div>
-            <h3 className="grup-section-subtitle">Tandai dari daftar kode</h3>
-            <p className="muted-text small-note">
-              Tempel daftar kode item (pisahkan dengan baris baru, koma, titik
-              koma, tab, atau spasi). Cek pratinjau dulu sebelum data diubah.
-            </p>
-          </div>
-
-          <div className="field">
-            <label htmlFor="bulk-pegangan-codes">Daftar Kode Item</label>
-            <textarea
-              id="bulk-pegangan-codes"
-              className="bulk-code-textarea"
-              rows={5}
-              placeholder={'Contoh:\nSKU-001\nSKU-002, SKU-003'}
-              value={bulkKodeText}
-              onChange={(e) => {
-                setBulkKodeText(e.target.value);
-                if (bulkPeganganError) setBulkPeganganError('');
-              }}
-              disabled={savingBulkPegangan}
+      {/* Bagian lipat alat (tertutup default kecuali ada proses/pratinjau) */}
+      <div className="stack-xs">
+        <CollapsibleSection
+          title="Import MONTOK"
+          subtitle="Update stok dari PDF"
+          badge={
+            previewAnalysis ? (
+              <span className="badge badge-compact badge-lebih">Pratinjau</span>
+            ) : null
+          }
+          variant="tool"
+          headingLevel="h2"
+          open={montokOpen}
+          onToggle={() => {
+            if (!montokBusy) collapse.toggle('montok', montokOpen);
+          }}
+        >
+          <div className="tool-panel-body stack-md">
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only-input"
+              onChange={handlePdfFileChange}
+              disabled={parsingPdf || importingMontok}
+              aria-label="Pilih file PDF MONTOK"
             />
-          </div>
 
-          <button
-            type="button"
-            className={`btn btn-block ${
-              bulkAnalysis ? 'btn-secondary' : 'btn-primary'
-            }`}
-            onClick={handlePreviewBulkPegangan}
-            disabled={savingBulkPegangan || bulkKodeText.trim().length === 0}
-          >
-            {bulkAnalysis ? 'Perbarui Pratinjau' : 'Lihat Pratinjau'}
-          </button>
+            <button
+              type="button"
+              className={`btn btn-block ${
+                previewAnalysis ? 'btn-secondary' : 'btn-primary'
+              }`}
+              onClick={handlePickPdfClick}
+              disabled={parsingPdf || importingMontok}
+            >
+              {parsingPdf
+                ? 'Membaca PDF MONTOK…'
+                : previewAnalysis
+                  ? 'Pilih File PDF Lain'
+                  : 'Pilih File PDF MONTOK'}
+            </button>
 
-          {bulkPeganganError && (
-            <div className="alert alert-error" role="alert">
-              {bulkPeganganError}
-            </div>
-          )}
-
-          {bulkPeganganResult && (() => {
-            const hasErrors =
-              bulkPeganganResult.failedCount > 0 ||
-              (bulkPeganganResult.errors &&
-                bulkPeganganResult.errors.length > 0);
-            const alertClass = !hasErrors
-              ? 'alert-success'
-              : bulkPeganganResult.updatedCount > 0
-                ? 'alert-warn'
-                : 'alert-error';
-            return (
-              <div
-                className={`alert ${alertClass} stack-sm`}
-                role={hasErrors ? 'alert' : 'status'}
-              >
-                <div>
-                  <strong>
-                    {!hasErrors
-                      ? 'Item pegangan berhasil ditandai!'
-                      : bulkPeganganResult.updatedCount > 0
-                        ? 'Tandai item pegangan selesai sebagian'
-                        : 'Gagal menandai item pegangan'}
-                  </strong>
-                  <div>
-                    Berhasil ditandai:{' '}
-                    <strong className="num">
-                      {bulkPeganganResult.updatedCount}
-                    </strong>{' '}
-                    item
-                    {bulkPeganganResult.failedCount > 0 && (
-                      <>
-                        {' '}
-                        (gagal:{' '}
-                        <strong className="num">
-                          {bulkPeganganResult.failedCount}
-                        </strong>
-                        )
-                      </>
-                    )}
-                    {bulkPeganganResult.alreadyPeganganCount > 0 && (
-                      <>
-                        {' '}
-                        · sudah pegangan:{' '}
-                        <span className="num">
-                          {bulkPeganganResult.alreadyPeganganCount}
-                        </span>
-                      </>
-                    )}
-                    {bulkPeganganResult.missingCount > 0 && (
-                      <>
-                        {' '}
-                        · tidak ditemukan:{' '}
-                        <span className="num">
-                          {bulkPeganganResult.missingCount}
-                        </span>
-                      </>
-                    )}
-                    .
-                  </div>
-                </div>
-                {bulkPeganganResult.errors &&
-                  bulkPeganganResult.errors.length > 0 && (
-                    <ul className="montok-error-list">
-                      {bulkPeganganResult.errors.slice(0, 3).map((msg, idx) => (
-                        <li key={idx}>{msg}</li>
-                      ))}
-                      {bulkPeganganResult.errors.length > 3 && (
-                        <li>
-                          ...dan {bulkPeganganResult.errors.length - 3} error
-                          lainnya.
-                        </li>
-                      )}
-                    </ul>
-                  )}
+            {montokError && (
+              <div className="alert alert-error" role="alert">
+                {montokError}
               </div>
-            );
-          })()}
+            )}
 
-          {bulkAnalysis && (
-            <div className="inline-panel stack-md">
-              <div className="stack-sm">
-                <p className="inline-panel-title">
-                  Pratinjau Tandai Item Pegangan
-                </p>
-                <p className="muted-text small-note">
-                  Belum ada data yang berubah. Periksa ringkasan di bawah lalu
-                  konfirmasi untuk menandai item.
-                </p>
+            {montokResult &&
+              (() => {
+                const totalFailed =
+                  montokResult.updateFailedCount +
+                  montokResult.insertFailedCount;
+                const hasErrors =
+                  totalFailed > 0 ||
+                  (montokResult.errors && montokResult.errors.length > 0);
+                const hasSuccess =
+                  montokResult.updatedCount > 0 ||
+                  montokResult.insertedCount > 0;
+                const alertClass = !hasErrors
+                  ? 'alert-success'
+                  : hasSuccess
+                    ? 'alert-warn'
+                    : 'alert-error';
 
-                <div className="montok-stats-grid">
-                  <div className="montok-stat-box">
-                    <span className="montok-stat-label">Kode unik</span>
-                    <strong className="montok-stat-val num">
-                      {bulkAnalysis.codes.length}
-                    </strong>
-                  </div>
-                  <div className="montok-stat-box">
-                    <span className="montok-stat-label">Item cocok</span>
-                    <strong className="montok-stat-val num">
-                      {bulkAnalysis.matchedItems.length}
-                    </strong>
-                    {bulkAnalysis.matchedItems.length >
-                      bulkAnalysis.matchedCodes.length && (
-                      <span className="muted-text small-note">
-                        dari {bulkAnalysis.matchedCodes.length} kode cocok
-                      </span>
+                return (
+                  <div
+                    className={`alert ${alertClass} stack-sm`}
+                    role={hasErrors ? 'alert' : 'status'}
+                  >
+                    <div>
+                      <strong>
+                        {!hasErrors
+                          ? 'Import MONTOK selesai'
+                          : hasSuccess
+                            ? 'Import MONTOK selesai sebagian'
+                            : 'Import MONTOK gagal'}
+                      </strong>
+                      <div>
+                        Update: <strong>{montokResult.updatedCount}</strong>
+                        {montokResult.updateFailedCount > 0 && (
+                          <> (gagal: {montokResult.updateFailedCount})</>
+                        )}
+                        {' · '}Baru:{' '}
+                        <strong>{montokResult.insertedCount}</strong>
+                        {montokResult.insertFailedCount > 0 && (
+                          <> (gagal: {montokResult.insertFailedCount})</>
+                        )}
+                      </div>
+                    </div>
+
+                    {montokResult.errors && montokResult.errors.length > 0 && (
+                      <ul className="montok-error-list">
+                        {montokResult.errors.slice(0, 3).map((msg, idx) => (
+                          <li key={idx}>{msg}</li>
+                        ))}
+                        {montokResult.errors.length > 3 && (
+                          <li>
+                            …dan {montokResult.errors.length - 3} error lainnya.
+                          </li>
+                        )}
+                      </ul>
                     )}
                   </div>
-                  <div className="montok-stat-box">
-                    <span className="montok-stat-label">Sudah pegangan</span>
-                    <strong className="montok-stat-val num">
-                      {bulkAnalysis.alreadyPeganganItems.length}
-                    </strong>
-                  </div>
-                  <div className="montok-stat-box pegangan-stat-highlight">
-                    <span className="montok-stat-label">Akan ditandai</span>
-                    <strong className="montok-stat-val num">
-                      {bulkAnalysis.toMarkItems.length}
-                    </strong>
-                  </div>
-                </div>
+                );
+              })()}
 
-                {bulkAnalysis.missingCodes.length > 0 && (
-                  <div className="pegangan-missing-box stack-sm">
-                    <div className="pegangan-missing-head">
-                      <strong>
-                        Kode tidak ditemukan ({bulkAnalysis.missingCodes.length}
-                        )
+            {previewAnalysis && (
+              <div className="inline-panel stack-md">
+                <div className="stack-sm">
+                  <p className="inline-panel-title">
+                    Pratinjau: {montokPreview.fileName}
+                  </p>
+
+                  <div className="montok-stats-grid">
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Terbaca</span>
+                      <strong className="montok-stat-val num">
+                        {previewAnalysis.totalCount}
                       </strong>
                     </div>
-                    <div className="pegangan-missing-chips">
-                      {visibleMissingCodes.map((missingCode) => (
-                        <span
-                          key={missingCode}
-                          className="code-pill pegangan-missing-pill"
-                        >
-                          {missingCode}
-                        </span>
-                      ))}
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Kode cocok</span>
+                      <strong className="montok-stat-val num">
+                        {previewAnalysis.matchedCount}
+                      </strong>
                     </div>
-                    {bulkAnalysis.missingCodes.length > MISSING_CODES_LIMIT && (
-                      <div className="montok-more-row">
-                        <span className="muted-text small-note">
-                          {hiddenMissingCount > 0
-                            ? `Menampilkan ${visibleMissingCodes.length} dari ${bulkAnalysis.missingCodes.length} kode (+${hiddenMissingCount} lainnya)`
-                            : `Menampilkan semua ${bulkAnalysis.missingCodes.length} kode`}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn-text-link"
-                          onClick={() => setShowAllMissingCodes((v) => !v)}
-                          disabled={savingBulkPegangan}
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Item baru</span>
+                      <strong className="montok-stat-val num">
+                        {previewAnalysis.newCount}
+                      </strong>
+                    </div>
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Negatif (jadi 0)</span>
+                      <strong className="montok-stat-val num">
+                        {previewAnalysis.negativeCount}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {previewAnalysis.negativeCount > 0 && (
+                    <div className="alert alert-warn" role="note">
+                      Ada <strong>{previewAnalysis.negativeCount}</strong> stok
+                      negatif di PDF, otomatis jadi <strong>0</strong> saat
+                      disimpan.
+                    </div>
+                  )}
+                </div>
+
+                <div className="montok-preview-list">
+                  {visiblePreviewRows.map((row) => (
+                    <div key={row.code} className="montok-preview-row">
+                      <div className="montok-preview-head">
+                        <div className="montok-preview-ident">
+                          <span className="code-pill">{row.code}</span>
+                          <span className="montok-preview-name">{row.name}</span>
+                        </div>
+                        <span
+                          className={`badge badge-compact ${
+                            row.isMatched ? 'badge-pas' : 'badge-lebih'
+                          }`}
                         >
-                          {hiddenMissingCount > 0 ? 'Lihat semua' : 'Ringkas'}
-                        </button>
+                          {row.isMatched ? 'Cocok' : 'Baru'}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                )}
-
-                {bulkAnalysis.toMarkItems.length === 0 && (
-                  <div className="alert alert-info" role="note">
-                    {bulkAnalysis.alreadyPeganganItems.length > 0
-                      ? 'Semua item yang cocok sudah berstatus Pegangan, jadi belum ada item baru yang perlu ditandai.'
-                      : 'Tidak ada kode yang cocok dengan daftar item saat ini.'}
-                  </div>
-                )}
-              </div>
-
-              <div className="stack-sm">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-block"
-                  onClick={handleConfirmBulkPegangan}
-                  disabled={
-                    savingBulkPegangan || bulkAnalysis.toMarkItems.length === 0
-                  }
-                >
-                  {savingBulkPegangan
-                    ? 'Lagi menandai item...'
-                    : `Tandai ${bulkAnalysis.toMarkItems.length} Item`}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-block"
-                  onClick={handleCancelBulkPegangan}
-                  disabled={savingBulkPegangan}
-                >
-                  Batal
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="card grup-card stack-md">
-        <div>
-          <h2 className="section-title">Grup Cek Bergilir</h2>
-          <p className="muted-text">
-            {modePegangan ? (
-              <>
-                Cakupan aktif:{' '}
-                <strong className="num">{cekScopeItems.length}</strong> item
-                pegangan (dari total{' '}
-                <strong className="num">{items.length}</strong> item). Pembagian
-                grup hanya mengatur item pegangan non-RBT dan tidak mengubah
-                grup item bukan pegangan maupun item RBT.
-              </>
-            ) : (
-              <>
-                Cakupan aktif: semua{' '}
-                <strong className="num">{cekScopeItems.length}</strong> item
-                (mode lama, karena belum ada item pegangan). Bagi item non-RBT
-                ke beberapa grup supaya tiap hari kerja (Senin–Jumat) cukup cek
-                1 grup secara bergilir. Item RBT tetap RBT (khusus Senin).
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="grup-status-box">
-          <div className="grup-status-label">
-            Jadwal hari ini ({formatTodayLongID(effectiveToday)}):
-          </div>
-          {todayIsWeekend ? (
-            <div className="grup-status-value">
-              Libur (akhir pekan)
-              {nextWorkdayCurrent && (
-                <span className="grup-status-sub">
-                  {' '}
-                  — hari kerja berikutnya ({formatDateID(nextWorkdayCurrent.tanggal)}
-                  ): <strong>{nextWorkdayCurrent.grup}</strong>
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="grup-status-value">
-              <span className="grup-pill grup-pill-lg">
-                {todayGrupCurrent || 'G1'}
-              </span>
-              {todayIsMonday && rbtScopeCount > 0 && (
-                <span className="grup-pill grup-pill-lg grup-pill-rbt-lg">
-                  + RBT
-                </span>
-              )}
-              <span className="grup-status-sub">
-                {safeAnchorDateSetting
-                  ? `Anchor: ${formatDateID(safeAnchorDateSetting)} = G${safeAnchorGrupSetting} (${safeJumlahGrupSetting} grup)`
-                  : `Belum ada tanggal anchor (default hari ini = G1, ${safeJumlahGrupSetting} grup)`}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="stack-sm">
-          <span className="grup-sublabel">
-            Jumlah item per grup saat ini (
-            {modePegangan
-              ? `${cekScopeItems.length} item pegangan`
-              : `semua ${cekScopeItems.length} item`}
-            ):
-          </span>
-          <div className="grup-summary-chips">
-            {grupDistribution.entries.map(([grupLabel, count]) => (
-              <div key={grupLabel} className="grup-summary-chip">
-                <span className="grup-pill">{grupLabel}</span>
-                <strong className="num">{count}</strong>
-              </div>
-            ))}
-            <div className="grup-summary-chip grup-summary-chip-rbt">
-              <span className="grup-pill grup-pill-rbt">RBT</span>
-              <span className="grup-chip-sub">Senin</span>
-              <strong className="num">{grupDistribution.rbtCount}</strong>
-            </div>
-            <div className="grup-summary-chip grup-summary-chip-muted">
-              <span>Belum ada grup</span>
-              <strong className="num">{grupDistribution.unassignedCount}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div className="stack-sm">
-          <span className="grup-sublabel">Pilih jumlah grup (2–7):</span>
-          <div
-            className="grup-count-selector"
-            role="group"
-            aria-label="Pilih jumlah grup cek bergilir"
-          >
-            {JUMLAH_GRUP_CHOICES.map((num) => (
-              <button
-                key={num}
-                type="button"
-                className={`grup-count-btn num ${
-                  selectedJumlahGrup === num ? 'active' : ''
-                }`}
-                aria-pressed={selectedJumlahGrup === num}
-                onClick={() => {
-                  setSelectedJumlahGrup(num);
-                  setGrupPreview(null);
-                  setBagiGrupError('');
-                }}
-                disabled={savingBagiGrup}
-              >
-                {num}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className={`btn btn-block ${
-            grupPreview ? 'btn-secondary' : 'btn-primary'
-          }`}
-          onClick={handlePreviewBagiGrup}
-          disabled={nonRbtScopeCount === 0 || savingBagiGrup}
-        >
-          {cekScopeItems.length === 0
-            ? 'Tambah Item Dulu untuk Bagi Grup'
-            : nonRbtScopeCount === 0
-              ? 'Semua Item dalam Scope Berstatus RBT'
-              : grupPreview
-                ? `Buat Ulang Pratinjau (${selectedJumlahGrup} Grup)`
-                : modePegangan
-                  ? `Bagi Grup Otomatis (${nonRbtScopeCount} Item Pegangan${rbtScopeCount > 0 ? ' Non-RBT' : ''})`
-                  : rbtScopeCount > 0
-                    ? `Bagi Grup Otomatis (${nonRbtScopeCount} Item Non-RBT)`
-                    : 'Bagi Grup Otomatis'}
-        </button>
-
-        {bagiGrupError && (
-          <div className="alert alert-error" role="alert">
-            {bagiGrupError}
-          </div>
-        )}
-
-        {bagiGrupResult && (() => {
-          const hasErrors =
-            bagiGrupResult.failedCount > 0 ||
-            (bagiGrupResult.errors && bagiGrupResult.errors.length > 0);
-          const alertClass = !hasErrors
-            ? 'alert-success'
-            : bagiGrupResult.updatedCount > 0
-              ? 'alert-warn'
-              : 'alert-error';
-          const nextAfterSave = grupHariKerjaBerikutnya(
-            bagiGrupResult.anchorDate,
-            bagiGrupResult.anchorDate,
-            1,
-            bagiGrupResult.jumlahGrup
-          );
-          return (
-            <div
-              className={`alert ${alertClass} stack-sm`}
-              role={hasErrors ? 'alert' : 'status'}
-            >
-              <div>
-                <strong>
-                  {!hasErrors
-                    ? 'Pembagian grup tersimpan!'
-                    : bagiGrupResult.updatedCount > 0
-                      ? 'Pembagian grup tersimpan sebagian'
-                      : 'Gagal menyimpan pembagian grup'}
-                </strong>
-                <div>
-                  Berhasil diatur:{' '}
-                  <strong>{bagiGrupResult.updatedCount}</strong> item ke{' '}
-                  <strong>{bagiGrupResult.jumlahGrup} grup</strong>
-                  {bagiGrupResult.failedCount > 0 && (
-                    <> (gagal: {bagiGrupResult.failedCount})</>
-                  )}
-                  .
-                </div>
-                {bagiGrupResult.updatedCount > 0 && (
-                  <div className="small-note">
-                    Rotasi dimulai: hari ini (
-                    {formatDateID(bagiGrupResult.anchorDate)}) ={' '}
-                    <strong>G1</strong>
-                    {nextAfterSave && (
-                      <>
-                        , hari kerja berikutnya (
-                        {formatDateID(nextAfterSave.tanggal)}) ={' '}
-                        <strong>{nextAfterSave.grup}</strong>, dst.
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-              {bagiGrupResult.errors && bagiGrupResult.errors.length > 0 && (
-                <ul className="montok-error-list">
-                  {bagiGrupResult.errors.slice(0, 3).map((msg, idx) => (
-                    <li key={idx}>{msg}</li>
+                      <div className="montok-preview-stocks num">
+                        <div className="montok-preview-stock">
+                          OnHand:{' '}
+                          <strong>
+                            {row.onhandPkg}/{row.onhandFrc}
+                          </strong>
+                          {row.negativeOnHand && (
+                            <span className="montok-neg-note">
+                              {' '}
+                              (jadi {row.safePkg}/{row.safeFrc})
+                            </span>
+                          )}
+                          {' · '}Avail:{' '}
+                          <strong>
+                            {row.availPkg}/{row.availFrc}
+                          </strong>
+                          {row.negativeAvail && (
+                            <span className="montok-neg-note">
+                              {' '}
+                              (jadi {row.safeAvailPkg}/{row.safeAvailFrc})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   ))}
-                  {bagiGrupResult.errors.length > 3 && (
-                    <li>
-                      ...dan {bagiGrupResult.errors.length - 3} error lainnya.
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
-          );
-        })()}
+                </div>
 
-        {grupPreview && grupPreviewSummary && (
-          <div className="inline-panel stack-md">
-            <div>
-              <p className="inline-panel-title">
-                Pratinjau Pembagian ({grupPreview.jumlahGrup} Grup ·{' '}
-                {grupPreview.assignments.length}{' '}
-                {modePegangan ? 'Item Pegangan' : 'Item'})
-              </p>
-              <p className="muted-text small-note">
-                Belum ada data yang berubah. Urutan mengikuti kode item lalu
-                nama item.
-                {modePegangan &&
-                  ' Grup item bukan pegangan tidak akan diubah.'}
-                {grupPreview.rbtExcludedCount > 0 &&
-                  ` ${grupPreview.rbtExcludedCount} item RBT tetap RBT dan tidak ikut dibagi.`}{' '}
-                Kalau disimpan, hari ini ditetapkan sebagai <strong>G1</strong>.
-              </p>
-            </div>
-
-            <div className="grup-preview-list">
-              {grupPreviewSummary.map((group) => (
-                <div key={group.grup} className="grup-preview-card">
-                  <div className="grup-preview-head">
-                    <span className="grup-pill">{group.grup}</span>
-                    <strong className="num">{group.count} item</strong>
+                {previewAnalysis.rows.length > PREVIEW_LIMIT && (
+                  <div className="montok-more-row">
+                    <span className="muted-text small-note">
+                      {hiddenPreviewCount > 0
+                        ? `${visiblePreviewRows.length} dari ${previewAnalysis.totalCount} (+${hiddenPreviewCount} lainnya)`
+                        : `Semua ${previewAnalysis.totalCount} item`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-text-link"
+                      onClick={() => setShowAllPreview((v) => !v)}
+                      disabled={importingMontok}
+                    >
+                      {hiddenPreviewCount > 0 ? 'Lihat semua' : 'Ringkas'}
+                    </button>
                   </div>
-                  {group.samples.length > 0 ? (
-                    <ul className="grup-preview-samples">
-                      {group.samples.map((sample) => (
-                        <li key={sample.id}>
-                          {sample.code ? `${sample.code} — ` : ''}
-                          {sample.name}
-                        </li>
-                      ))}
-                      {group.count > group.samples.length && (
-                        <li className="grup-preview-more">
-                          ...dan {group.count - group.samples.length} item
-                          lainnya
-                        </li>
-                      )}
-                    </ul>
-                  ) : (
-                    <p className="muted-text small-note">Belum ada item.</p>
+                )}
+
+                <label className="checkbox-row" htmlFor="montok-include-new">
+                  <input
+                    id="montok-include-new"
+                    type="checkbox"
+                    checked={includeNewItems}
+                    onChange={(e) => setIncludeNewItems(e.target.checked)}
+                    disabled={importingMontok || previewAnalysis.newCount === 0}
+                  />
+                  <span>
+                    Tambahkan item baru juga ({previewAnalysis.newCount})
+                  </span>
+                </label>
+
+                {previewAnalysis.matchedCount === 0 &&
+                  !includeNewItems &&
+                  previewAnalysis.newCount > 0 && (
+                    <div className="alert alert-info" role="note">
+                      Belum ada kode cocok. Centang{' '}
+                      <strong>Tambahkan item baru juga</strong> untuk input dari
+                      PDF ini.
+                    </div>
+                  )}
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCancelMontok}
+                    disabled={importingMontok}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleConfirmMontokImport}
+                    disabled={!canConfirmMontok}
+                  >
+                    {importingMontok ? 'Mengupdate…' : 'Update Stok'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          title="Grup Cek Bergilir"
+          subtitle={grupSubtitle}
+          badge={
+            grupPreview ? (
+              <span className="badge badge-compact badge-lebih">Pratinjau</span>
+            ) : null
+          }
+          variant="tool"
+          headingLevel="h2"
+          open={grupOpen}
+          onToggle={() => {
+            if (!grupBusy) collapse.toggle('grup', grupOpen);
+          }}
+        >
+          <div className="tool-panel-body stack-md">
+            <div className="grup-status-box">
+              <div className="grup-status-label">
+                {formatTodayLongID(effectiveToday)}
+              </div>
+              {todayIsWeekend ? (
+                <div className="grup-status-value">
+                  Libur (akhir pekan)
+                  {nextWorkdayCurrent && (
+                    <span className="grup-status-sub">
+                      {' '}
+                      · lanjut {formatDateID(nextWorkdayCurrent.tanggal)}:{' '}
+                      <strong>{nextWorkdayCurrent.grup}</strong>
+                    </span>
                   )}
                 </div>
-              ))}
+              ) : (
+                <div className="grup-status-value">
+                  <span className="grup-pill grup-pill-lg">
+                    {todayGrupCurrent || 'G1'}
+                  </span>
+                  {todayIsMonday && rbtScopeCount > 0 && (
+                    <span className="grup-pill grup-pill-lg grup-pill-rbt-lg">
+                      + RBT
+                    </span>
+                  )}
+                  <span className="grup-status-sub">
+                    {safeAnchorDateSetting
+                      ? `Anchor ${formatDateID(safeAnchorDateSetting)} = G${safeAnchorGrupSetting}`
+                      : `Default G1 (${safeJumlahGrupSetting} grup)`}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                onClick={handleConfirmBagiGrup}
-                disabled={savingBagiGrup}
-              >
-                {savingBagiGrup
-                  ? 'Lagi menyimpan pembagian...'
-                  : 'Simpan Pembagian'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={handleCancelBagiGrup}
-                disabled={savingBagiGrup}
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        )}
-
-        <hr className="grup-divider" />
-
-        <form onSubmit={handleSaveRotationSubmit} className="stack-sm" noValidate>
-          <div>
-            <h3 className="grup-section-subtitle">Pengaturan Rotasi (Anchor)</h3>
-            <p className="muted-text small-note">
-              Geser jadwal rotasi dengan memilih satu tanggal acuan (anchor) dan
-              grup yang berlaku pada tanggal itu.
-            </p>
-          </div>
-
-          {rotationError && (
-            <div className="alert alert-error" role="alert">
-              {rotationError}
-            </div>
-          )}
-          {rotationSuccess && (
-            <div className="alert alert-success" role="status">
-              {rotationSuccess}
-            </div>
-          )}
-
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="anchor-date-input">Tanggal Anchor</label>
-              <input
-                id="anchor-date-input"
-                type="date"
-                value={anchorDateInput}
-                onChange={(e) => {
-                  setAnchorDateInput(e.target.value);
-                  setRotationSuccess('');
-                  setRotationError('');
-                }}
-                disabled={savingRotation}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="anchor-grup-select">Grup di Tanggal Itu</label>
-              <select
-                id="anchor-grup-select"
-                value={anchorGrupInput}
-                onChange={(e) => {
-                  setAnchorGrupInput(e.target.value);
-                  setRotationSuccess('');
-                  setRotationError('');
-                }}
-                disabled={savingRotation}
-              >
-                {daftarGrup(safeJumlahGrupSetting).map((gLabel, idx) => (
-                  <option key={gLabel} value={String(idx + 1)}>
-                    {gLabel}
-                  </option>
+              <span className="grup-sublabel">
+                Distribusi saat ini (
+                {modePegangan
+                  ? `${cekScopeItems.length} pegangan`
+                  : `${cekScopeItems.length} item`}
+                )
+              </span>
+              <div className="grup-summary-chips">
+                {grupDistribution.entries.map(([grupLabel, count]) => (
+                  <div key={grupLabel} className="grup-summary-chip">
+                    <span className="grup-pill">{grupLabel}</span>
+                    <strong className="num">{count}</strong>
+                  </div>
                 ))}
-              </select>
+                <div className="grup-summary-chip grup-summary-chip-rbt">
+                  <span className="grup-pill grup-pill-rbt">RBT</span>
+                  <strong className="num">{grupDistribution.rbtCount}</strong>
+                </div>
+                <div className="grup-summary-chip grup-summary-chip-muted">
+                  <span>Tanpa grup</span>
+                  <strong className="num">
+                    {grupDistribution.unassignedCount}
+                  </strong>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <button
-            type="submit"
-            className="btn btn-secondary btn-block"
-            disabled={savingRotation}
-          >
-            {savingRotation
-              ? 'Menyimpan pengaturan...'
-              : 'Simpan Pengaturan Rotasi'}
-          </button>
-        </form>
-      </section>
+            <div className="stack-sm">
+              <span className="grup-sublabel">Jumlah grup (2 sampai 7)</span>
+              <div
+                className="grup-count-selector"
+                role="group"
+                aria-label="Pilih jumlah grup cek bergilir"
+              >
+                {JUMLAH_GRUP_CHOICES.map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    className={`grup-count-btn num ${
+                      selectedJumlahGrup === num ? 'active' : ''
+                    }`}
+                    aria-pressed={selectedJumlahGrup === num}
+                    onClick={() => {
+                      setSelectedJumlahGrup(num);
+                      setGrupPreview(null);
+                      setBagiGrupError('');
+                    }}
+                    disabled={savingBagiGrup}
+                  >
+                    {num}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-      <section className="card">
-        <h2 className="section-title">Tambah Item Baru</h2>
-        <p className="muted-text">
-          Masukkan daftar barang beserta stok OnHand/Komputer dan Available
-          sekarang (satuan PKG dan FRC).
-        </p>
-
-        {formError && (
-          <div className="alert alert-error" role="alert">
-            {formError}
-          </div>
-        )}
-        {formSuccess && (
-          <div className="alert alert-success" role="status">
-            {formSuccess}
-          </div>
-        )}
-
-        <form onSubmit={handleAddSubmit} className="stack-md" noValidate>
-          <div className="field">
-            <label htmlFor="item-name">Nama Item *</label>
-            <input
-              id="item-name"
-              type="text"
-              placeholder="Contoh: Kardus Ukuran M"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={savingNew}
-              required
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="item-code">Kode Item (opsional)</label>
-            <input
-              id="item-code"
-              type="text"
-              placeholder="Contoh: BRG-001"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              disabled={savingNew}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="item-grup">Grup Cek Bergilir (opsional)</label>
-            <select
-              id="item-grup"
-              value={newGrup}
-              onChange={(e) => setNewGrup(e.target.value)}
-              disabled={savingNew}
+            <button
+              type="button"
+              className={`btn btn-block ${
+                grupPreview ? 'btn-secondary' : 'btn-primary'
+              }`}
+              onClick={handlePreviewBagiGrup}
+              disabled={nonRbtScopeCount === 0 || savingBagiGrup}
             >
-              <option value="">Belum ada grup</option>
-              {ALL_GRUP_OPTIONS.map((gLabel) => (
-                <option key={gLabel} value={gLabel}>
-                  {gLabel}
-                </option>
-              ))}
-              <option value={GRUP_RBT}>RBT (khusus Senin)</option>
-            </select>
+              {cekScopeItems.length === 0
+                ? 'Tambah Item Dulu'
+                : nonRbtScopeCount === 0
+                  ? 'Semua Item Berstatus RBT'
+                  : grupPreview
+                    ? `Pratinjau Ulang (${selectedJumlahGrup} Grup)`
+                    : `Bagi Grup Otomatis (${nonRbtScopeCount} Item)`}
+            </button>
+
+            {bagiGrupError && (
+              <div className="alert alert-error" role="alert">
+                {bagiGrupError}
+              </div>
+            )}
+
+            {bagiGrupResult &&
+              (() => {
+                const hasErrors =
+                  bagiGrupResult.failedCount > 0 ||
+                  (bagiGrupResult.errors && bagiGrupResult.errors.length > 0);
+                const alertClass = !hasErrors
+                  ? 'alert-success'
+                  : bagiGrupResult.updatedCount > 0
+                    ? 'alert-warn'
+                    : 'alert-error';
+                const nextAfterSave = grupHariKerjaBerikutnya(
+                  bagiGrupResult.anchorDate,
+                  bagiGrupResult.anchorDate,
+                  1,
+                  bagiGrupResult.jumlahGrup
+                );
+                return (
+                  <div
+                    className={`alert ${alertClass} stack-sm`}
+                    role={hasErrors ? 'alert' : 'status'}
+                  >
+                    <div>
+                      <strong>
+                        {!hasErrors
+                          ? 'Pembagian grup tersimpan'
+                          : bagiGrupResult.updatedCount > 0
+                            ? 'Tersimpan sebagian'
+                            : 'Gagal simpan pembagian'}
+                      </strong>
+                      <div>
+                        Diatur: <strong>{bagiGrupResult.updatedCount}</strong>{' '}
+                        item ke <strong>{bagiGrupResult.jumlahGrup} grup</strong>
+                        {bagiGrupResult.failedCount > 0 && (
+                          <> (gagal: {bagiGrupResult.failedCount})</>
+                        )}
+                        .
+                      </div>
+                      {bagiGrupResult.updatedCount > 0 && (
+                        <div className="small-note">
+                          Hari ini = <strong>G1</strong>
+                          {nextAfterSave && (
+                            <>
+                              , berikutnya ({formatDateID(nextAfterSave.tanggal)}
+                              ) = <strong>{nextAfterSave.grup}</strong>.
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {bagiGrupResult.errors &&
+                      bagiGrupResult.errors.length > 0 && (
+                        <ul className="montok-error-list">
+                          {bagiGrupResult.errors.slice(0, 3).map((msg, idx) => (
+                            <li key={idx}>{msg}</li>
+                          ))}
+                          {bagiGrupResult.errors.length > 3 && (
+                            <li>
+                              …dan {bagiGrupResult.errors.length - 3} error
+                              lainnya.
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                  </div>
+                );
+              })()}
+
+            {grupPreview && grupPreviewSummary && (
+              <div className="inline-panel stack-md">
+                <div>
+                  <p className="inline-panel-title">
+                    Pratinjau ({grupPreview.jumlahGrup} Grup ·{' '}
+                    {grupPreview.assignments.length} Item)
+                  </p>
+                  <p className="muted-text small-note">
+                    Urut kode lalu nama. Item RBT tetap RBT. Simpan menetapkan
+                    hari ini sebagai <strong>G1</strong>.
+                  </p>
+                </div>
+
+                <div className="grup-preview-list">
+                  {grupPreviewSummary.map((group) => (
+                    <div key={group.grup} className="grup-preview-card">
+                      <div className="grup-preview-head">
+                        <span className="grup-pill">{group.grup}</span>
+                        <strong className="num">{group.count} item</strong>
+                      </div>
+                      {group.samples.length > 0 ? (
+                        <ul className="grup-preview-samples">
+                          {group.samples.map((sample) => (
+                            <li key={sample.id}>
+                              {sample.code ? `${sample.code} · ` : ''}
+                              {sample.name}
+                            </li>
+                          ))}
+                          {group.count > group.samples.length && (
+                            <li className="grup-preview-more">
+                              +{group.count - group.samples.length} item lainnya
+                            </li>
+                          )}
+                        </ul>
+                      ) : (
+                        <p className="muted-text small-note">Kosong.</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCancelBagiGrup}
+                    disabled={savingBagiGrup}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleConfirmBagiGrup}
+                    disabled={savingBagiGrup}
+                  >
+                    {savingBagiGrup ? 'Menyimpan…' : 'Simpan Pembagian'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <hr className="grup-divider" />
+
+            <form
+              onSubmit={handleSaveRotationSubmit}
+              className="stack-sm"
+              noValidate
+            >
+              <h3 className="grup-section-subtitle">Geser Jadwal (Anchor)</h3>
+
+              {rotationError && (
+                <div className="alert alert-error" role="alert">
+                  {rotationError}
+                </div>
+              )}
+              {rotationSuccess && (
+                <div className="alert alert-success" role="status">
+                  {rotationSuccess}
+                </div>
+              )}
+
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="anchor-date-input">Tanggal Anchor</label>
+                  <input
+                    id="anchor-date-input"
+                    type="date"
+                    value={anchorDateInput}
+                    onChange={(e) => {
+                      setAnchorDateInput(e.target.value);
+                      setRotationSuccess('');
+                      setRotationError('');
+                    }}
+                    disabled={savingRotation}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="anchor-grup-select">Grup</label>
+                  <select
+                    id="anchor-grup-select"
+                    value={anchorGrupInput}
+                    onChange={(e) => {
+                      setAnchorGrupInput(e.target.value);
+                      setRotationSuccess('');
+                      setRotationError('');
+                    }}
+                    disabled={savingRotation}
+                  >
+                    {daftarGrup(safeJumlahGrupSetting).map((gLabel, idx) => (
+                      <option key={gLabel} value={String(idx + 1)}>
+                        {gLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-secondary btn-block"
+                disabled={savingRotation}
+              >
+                {savingRotation ? 'Menyimpan…' : 'Simpan Rotasi'}
+              </button>
+            </form>
           </div>
+        </CollapsibleSection>
 
-          <label className="checkbox-row" htmlFor="item-new-pegangan">
-            <input
-              id="item-new-pegangan"
-              type="checkbox"
-              checked={newPegangan}
-              onChange={(e) => setNewPegangan(e.target.checked)}
-              disabled={savingNew}
-            />
-            <span>Item pegangan</span>
-          </label>
-
-          <div className="grid-2">
+        <CollapsibleSection
+          title="Item Pegangan"
+          subtitle={peganganSubtitle}
+          badge={
+            bulkAnalysis ? (
+              <span className="badge badge-compact badge-lebih">Pratinjau</span>
+            ) : modePegangan ? (
+              <span className="badge badge-compact badge-pegangan-active">
+                Aktif
+              </span>
+            ) : null
+          }
+          variant="tool"
+          headingLevel="h2"
+          open={peganganOpen}
+          onToggle={() => {
+            if (!peganganBusy) collapse.toggle('pegangan', peganganOpen);
+          }}
+        >
+          <div className="tool-panel-body stack-md">
             <div className="field">
-              <label htmlFor="item-sys-pkg">OnHand/Komp. PKG</label>
-              <input
-                id="item-sys-pkg"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                placeholder="0"
-                value={sysPkg}
-                onChange={(e) => setSysPkg(e.target.value)}
-                disabled={savingNew}
+              <label htmlFor="bulk-pegangan-codes">
+                Tandai Massal dari Kode Item
+              </label>
+              <textarea
+                id="bulk-pegangan-codes"
+                className="bulk-code-textarea"
+                rows={4}
+                placeholder={'Tempel kode (pisah baris, koma, atau spasi):\nSKU-001\nSKU-002'}
+                value={bulkKodeText}
+                onChange={(e) => {
+                  setBulkKodeText(e.target.value);
+                  if (bulkPeganganError) setBulkPeganganError('');
+                }}
+                disabled={savingBulkPegangan}
+                spellCheck={false}
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="item-sys-frc">OnHand/Komp. FRC</label>
-              <input
-                id="item-sys-frc"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                placeholder="0"
-                value={sysFrc}
-                onChange={(e) => setSysFrc(e.target.value)}
-                disabled={savingNew}
-              />
-            </div>
+            <button
+              type="button"
+              className={`btn btn-block ${
+                bulkAnalysis ? 'btn-secondary' : 'btn-primary'
+              }`}
+              onClick={handlePreviewBulkPegangan}
+              disabled={savingBulkPegangan || bulkKodeText.trim().length === 0}
+            >
+              {bulkAnalysis ? 'Perbarui Pratinjau' : 'Lihat Pratinjau'}
+            </button>
+
+            {bulkPeganganError && (
+              <div className="alert alert-error" role="alert">
+                {bulkPeganganError}
+              </div>
+            )}
+
+            {bulkPeganganResult &&
+              (() => {
+                const hasErrors =
+                  bulkPeganganResult.failedCount > 0 ||
+                  (bulkPeganganResult.errors &&
+                    bulkPeganganResult.errors.length > 0);
+                const alertClass = !hasErrors
+                  ? 'alert-success'
+                  : bulkPeganganResult.updatedCount > 0
+                    ? 'alert-warn'
+                    : 'alert-error';
+                return (
+                  <div
+                    className={`alert ${alertClass} stack-sm`}
+                    role={hasErrors ? 'alert' : 'status'}
+                  >
+                    <div>
+                      <strong>
+                        {!hasErrors
+                          ? 'Pegangan berhasil ditandai'
+                          : bulkPeganganResult.updatedCount > 0
+                            ? 'Selesai sebagian'
+                            : 'Gagal menandai pegangan'}
+                      </strong>
+                      <div>
+                        Ditandai:{' '}
+                        <strong className="num">
+                          {bulkPeganganResult.updatedCount}
+                        </strong>
+                        {bulkPeganganResult.failedCount > 0 && (
+                          <>
+                            {' '}
+                            (gagal:{' '}
+                            <strong className="num">
+                              {bulkPeganganResult.failedCount}
+                            </strong>
+                            )
+                          </>
+                        )}
+                        {bulkPeganganResult.alreadyPeganganCount > 0 && (
+                          <>
+                            {' '}
+                            · sudah pegangan:{' '}
+                            <span className="num">
+                              {bulkPeganganResult.alreadyPeganganCount}
+                            </span>
+                          </>
+                        )}
+                        {bulkPeganganResult.missingCount > 0 && (
+                          <>
+                            {' '}
+                            · tidak ketemu:{' '}
+                            <span className="num">
+                              {bulkPeganganResult.missingCount}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {bulkPeganganResult.errors &&
+                      bulkPeganganResult.errors.length > 0 && (
+                        <ul className="montok-error-list">
+                          {bulkPeganganResult.errors
+                            .slice(0, 3)
+                            .map((msg, idx) => (
+                              <li key={idx}>{msg}</li>
+                            ))}
+                          {bulkPeganganResult.errors.length > 3 && (
+                            <li>
+                              …dan {bulkPeganganResult.errors.length - 3} error
+                              lainnya.
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                  </div>
+                );
+              })()}
+
+            {bulkAnalysis && (
+              <div className="inline-panel stack-md">
+                <div className="stack-sm">
+                  <p className="inline-panel-title">Pratinjau Pegangan</p>
+
+                  <div className="montok-stats-grid">
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Kode unik</span>
+                      <strong className="montok-stat-val num">
+                        {bulkAnalysis.codes.length}
+                      </strong>
+                    </div>
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Cocok</span>
+                      <strong className="montok-stat-val num">
+                        {bulkAnalysis.matchedItems.length}
+                      </strong>
+                    </div>
+                    <div className="montok-stat-box">
+                      <span className="montok-stat-label">Sudah pegangan</span>
+                      <strong className="montok-stat-val num">
+                        {bulkAnalysis.alreadyPeganganItems.length}
+                      </strong>
+                    </div>
+                    <div className="montok-stat-box pegangan-stat-highlight">
+                      <span className="montok-stat-label">Akan ditandai</span>
+                      <strong className="montok-stat-val num">
+                        {bulkAnalysis.toMarkItems.length}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {bulkAnalysis.missingCodes.length > 0 && (
+                    <div className="pegangan-missing-box stack-sm">
+                      <div className="pegangan-missing-head">
+                        <strong>
+                          Tidak ketemu ({bulkAnalysis.missingCodes.length})
+                        </strong>
+                      </div>
+                      <div className="pegangan-missing-chips">
+                        {visibleMissingCodes.map((missingCode) => (
+                          <span
+                            key={missingCode}
+                            className="code-pill pegangan-missing-pill"
+                          >
+                            {missingCode}
+                          </span>
+                        ))}
+                      </div>
+                      {bulkAnalysis.missingCodes.length >
+                        MISSING_CODES_LIMIT && (
+                        <div className="montok-more-row">
+                          <span className="muted-text small-note">
+                            {hiddenMissingCount > 0
+                              ? `+${hiddenMissingCount} lainnya`
+                              : `Semua ${bulkAnalysis.missingCodes.length}`}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-text-link"
+                            onClick={() => setShowAllMissingCodes((v) => !v)}
+                            disabled={savingBulkPegangan}
+                          >
+                            {hiddenMissingCount > 0 ? 'Lihat semua' : 'Ringkas'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {bulkAnalysis.toMarkItems.length === 0 && (
+                    <div className="alert alert-info" role="note">
+                      {bulkAnalysis.alreadyPeganganItems.length > 0
+                        ? 'Semua item cocok sudah berstatus Pegangan.'
+                        : 'Tidak ada kode yang cocok.'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCancelBulkPegangan}
+                    disabled={savingBulkPegangan}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleConfirmBulkPegangan}
+                    disabled={
+                      savingBulkPegangan || bulkAnalysis.toMarkItems.length === 0
+                    }
+                  >
+                    {savingBulkPegangan
+                      ? 'Menandai…'
+                      : `Tandai ${bulkAnalysis.toMarkItems.length} Item`}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+        </CollapsibleSection>
 
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="item-avail-pkg">Available PKG (opsional)</label>
-              <input
-                id="item-avail-pkg"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                placeholder="0"
-                value={availPkg}
-                onChange={(e) => setAvailPkg(e.target.value)}
-                disabled={savingNew}
-              />
-            </div>
+        <CollapsibleSection
+          title="Tambah Item"
+          subtitle="Input barang baru"
+          variant="tool"
+          headingLevel="h2"
+          open={tambahOpen}
+          onToggle={() => {
+            if (!tambahBusy) collapse.toggle('tambah', tambahOpen);
+          }}
+        >
+          <div className="tool-panel-body stack-md">
+            {formError && (
+              <div className="alert alert-error" role="alert">
+                {formError}
+              </div>
+            )}
+            {formSuccess && (
+              <div className="alert alert-success" role="status">
+                {formSuccess}
+              </div>
+            )}
 
-            <div className="field">
-              <label htmlFor="item-avail-frc">Available FRC (opsional)</label>
-              <input
-                id="item-avail-frc"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                placeholder="0"
-                value={availFrc}
-                onChange={(e) => setAvailFrc(e.target.value)}
+            <form onSubmit={handleAddSubmit} className="stack-sm" noValidate>
+              <div className="field">
+                <label htmlFor="item-name">Nama Item *</label>
+                <input
+                  id="item-name"
+                  type="text"
+                  placeholder="Contoh: Kardus Ukuran M"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={savingNew}
+                  required
+                />
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="item-code">Kode (opsional)</label>
+                  <input
+                    id="item-code"
+                    type="text"
+                    placeholder="BRG-001"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    disabled={savingNew}
+                    spellCheck={false}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="item-grup">Grup</label>
+                  <select
+                    id="item-grup"
+                    value={newGrup}
+                    onChange={(e) => setNewGrup(e.target.value)}
+                    disabled={savingNew}
+                  >
+                    <option value="">Tanpa grup</option>
+                    {ALL_GRUP_OPTIONS.map((gLabel) => (
+                      <option key={gLabel} value={gLabel}>
+                        {gLabel}
+                      </option>
+                    ))}
+                    <option value={GRUP_RBT}>RBT (Senin)</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="checkbox-row" htmlFor="item-new-pegangan">
+                <input
+                  id="item-new-pegangan"
+                  type="checkbox"
+                  checked={newPegangan}
+                  onChange={(e) => setNewPegangan(e.target.checked)}
+                  disabled={savingNew}
+                />
+                <span>Item pegangan</span>
+              </label>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="item-sys-pkg">OnHand PKG</label>
+                  <input
+                    id="item-sys-pkg"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    placeholder="0"
+                    value={sysPkg}
+                    onChange={(e) => setSysPkg(e.target.value)}
+                    disabled={savingNew}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="item-sys-frc">OnHand FRC</label>
+                  <input
+                    id="item-sys-frc"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    placeholder="0"
+                    value={sysFrc}
+                    onChange={(e) => setSysFrc(e.target.value)}
+                    disabled={savingNew}
+                  />
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="item-avail-pkg">Available PKG</label>
+                  <input
+                    id="item-avail-pkg"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    placeholder="0"
+                    value={availPkg}
+                    onChange={(e) => setAvailPkg(e.target.value)}
+                    disabled={savingNew}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="item-avail-frc">Available FRC</label>
+                  <input
+                    id="item-avail-frc"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    placeholder="0"
+                    value={availFrc}
+                    onChange={(e) => setAvailFrc(e.target.value)}
+                    disabled={savingNew}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary btn-block"
                 disabled={savingNew}
-              />
-            </div>
+              >
+                {savingNew ? 'Menyimpan…' : 'Tambah Item'}
+              </button>
+            </form>
           </div>
+        </CollapsibleSection>
+      </div>
 
-          <button
-            type="submit"
-            className="btn btn-primary btn-block"
-            disabled={savingNew}
-          >
-            {savingNew ? 'Lagi menyimpan...' : 'Tambah Item'}
-          </button>
-        </form>
-      </section>
-
-      <section className="stack-md">
+      {/* Daftar Item Ringkas (fokus utama) */}
+      <section className="stack-sm">
         <div className="section-head">
           <h2 className="section-title">
             Daftar Item (
-            {isDaftarFiltered
-              ? `${filteredItems.length} dari ${items.length}`
-              : items.length}
+            <span className="num">
+              {isDaftarFiltered
+                ? `${filteredItems.length}/${items.length}`
+                : items.length}
+            </span>
             )
           </h2>
+          <span className="muted-text small-note">OnHand PKG/FRC</span>
         </div>
-
-        {items.length > 0 && (
-          <div className="stack-sm">
-            <div
-              className="pegangan-filter-bar"
-              role="group"
-              aria-label="Filter item pegangan"
-              style={{
-                '--active-index':
-                  peganganFilter === 'semua'
-                    ? 0
-                    : peganganFilter === 'pegangan'
-                      ? 1
-                      : 2,
-                '--segment-count': 3,
-              }}
-            >
-              {[
-                { id: 'semua', label: 'Semua', count: items.length },
-                { id: 'pegangan', label: 'Pegangan', count: peganganCount },
-                {
-                  id: 'bukan',
-                  label: 'Bukan Pegangan',
-                  count: nonPeganganCount,
-                },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`pegangan-filter-btn ${
-                    peganganFilter === opt.id ? 'active' : ''
-                  }`}
-                  aria-pressed={peganganFilter === opt.id}
-                  onClick={() => setPeganganFilter(opt.id)}
-                >
-                  <span>{opt.label}</span>
-                  <span className="pegangan-filter-count num">{opt.count}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="field">
-              <input
-                type="search"
-                placeholder="Cari nama, kode, grup, atau barcode item..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Cari item"
-              />
-            </div>
-          </div>
-        )}
 
         {itemActionError && (
           <div className="alert alert-error" role="alert">
@@ -1967,29 +1945,25 @@ export default function ItemTab({
 
         {loading && items.length === 0 ? (
           <div className="card empty-state">
-            <p className="muted-text">Lagi ambil daftar item...</p>
+            <p className="muted-text">Memuat daftar item…</p>
           </div>
         ) : items.length === 0 ? (
           <div className="card empty-state">
-            <p className="empty-title">Belum ada item barang</p>
+            <p className="empty-title">Belum ada item</p>
             <p className="muted-text">
-              Tambah item pertamamu lewat form di atas biar bisa langsung dipakai
-              cek stok di tab Hari Ini.
+              Buka Tambah Item atau Import MONTOK di atas untuk mulai.
             </p>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="card empty-state">
             <p className="empty-title">Item nggak ketemu</p>
-            <p className="muted-text">
-              {peganganFilter !== 'semua' && !query
-                ? 'Belum ada item yang cocok dengan filter ini.'
-                : 'Coba ubah filter atau kata kunci lain buat nyari barangnya.'}
-            </p>
+            <p className="muted-text">Coba ganti filter atau kata kunci lain.</p>
           </div>
         ) : (
-          <div className="stack-sm">
+          <div className="compact-list compact-list-card">
             {filteredItems.map((item) => {
               const itemIsPegangan = isPegangan(item);
+              const isOpen = openItemId === item.id;
               const isTogglingPegangan = Boolean(togglingPeganganIds[item.id]);
               const peganganErr = peganganItemErrors[item.id] || '';
               const isEditing = editingId === item.id;
@@ -2007,320 +1981,340 @@ export default function ItemTab({
               return (
                 <article
                   key={item.id}
-                  className={`card item-card ${
-                    itemIsPegangan ? 'item-card-pegangan' : ''
-                  }`}
+                  className={`compact-row ${
+                    itemIsPegangan ? 'row-tone-pegangan' : ''
+                  } ${isOpen ? 'is-open' : ''}`}
                 >
-                  <div className="item-card-top">
-                    <div className="item-identity">
-                      <h3 className="item-name">{item.name}</h3>
-                      {(itemIsPegangan ||
-                        item.grup ||
-                        item.code ||
-                        item.barcode) && (
-                        <div className="item-meta-pills">
-                          {itemIsPegangan && (
-                            <span className="pegangan-pill">Pegangan</span>
-                          )}
-                          {item.grup && (
-                            <span
-                              className={`grup-pill ${
-                                isRbtGrup(item.grup) ? 'grup-pill-rbt' : ''
-                              }`}
-                            >
-                              {item.grup}
-                            </span>
-                          )}
-                          {item.code && (
-                            <span className="code-pill">{item.code}</span>
-                          )}
-                          {item.barcode && (
-                            <span className="barcode-pill num">
-                              Barcode: {item.barcode}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="stock-summary-box">
-                    <div className="stock-summary-row">
-                      <span className="stock-summary-label">
-                        OnHand/Komputer
+                  <button
+                    type="button"
+                    className="row-trigger"
+                    aria-expanded={isOpen}
+                    aria-controls={`item-detail-${item.id}`}
+                    onClick={() => toggleRowOpen(item.id)}
+                  >
+                    <span className="row-main">
+                      <span className="row-name">{item.name}</span>
+                      <span className="row-meta">
+                        {item.code && (
+                          <span className="row-meta-code">{item.code}</span>
+                        )}
+                        {item.grup && (
+                          <span
+                            className={`row-meta-tag ${
+                              isRbtGrup(item.grup) ? 'row-meta-rbt' : ''
+                            }`}
+                          >
+                            {item.grup}
+                          </span>
+                        )}
+                        {itemIsPegangan && (
+                          <span className="row-meta-tag">Pegangan</span>
+                        )}
+                        {item.barcode && (
+                          <span className="row-meta-muted">BC</span>
+                        )}
                       </span>
-                      <strong className="stock-summary-val num">
-                        {formatPkgFrc(item.sys_pkg, item.sys_frc)}
-                      </strong>
-                    </div>
-                    <div className="stock-summary-row">
-                      <span className="stock-summary-label">Available</span>
-                      <strong className="stock-summary-val num">
-                        {formatPkgFrc(item.avail_pkg, item.avail_frc)}
-                      </strong>
-                    </div>
-                    <div className="stock-summary-row stock-summary-row-out">
-                      <span className="stock-summary-label">Item Keluar</span>
-                      <strong
-                        className={`stock-summary-val num ${
-                          itemOut.isNegative
-                            ? 'stock-out-neg'
-                            : itemOut.hasOutgoing
-                              ? 'stock-out-pos'
-                              : 'stock-out-zero'
-                        }`}
+                    </span>
+
+                    <span className="row-right">
+                      <span
+                        className="row-stock num"
+                        title="OnHand/Komputer (PKG/FRC)"
                       >
-                        {formatPkgFrc(itemOut.pkg, itemOut.frc)}
-                      </strong>
-                    </div>
-                  </div>
+                        {formatPkgFrc(item.sys_pkg, item.sys_frc, true)}
+                      </span>
+                      <ChevronIcon open={isOpen} size={16} />
+                    </span>
+                  </button>
 
-                  {peganganErr && (
-                    <div className="alert alert-error" role="alert">
-                      {peganganErr}
-                    </div>
-                  )}
+                  <SmoothCollapse open={isOpen} id={`item-detail-${item.id}`}>
+                    <div className="row-detail stack-sm">
+                      {item.barcode && (
+                        <div className="row-detail-meta">
+                          <span className="barcode-pill num">
+                            BC: {item.barcode}
+                          </span>
+                        </div>
+                      )}
 
-                  {isEditing ? (
-                    <div className="inline-panel stack-sm">
-                      <p className="inline-panel-title">
-                        Edit Stok, Grup &amp; Pegangan
-                      </p>
-                      {editError && (
+                      <div className="stock-strip num">
+                        <div className="stock-strip-cell">
+                          <span className="stock-strip-label">OnHand</span>
+                          <strong className="stock-strip-val">
+                            {formatPkgFrc(item.sys_pkg, item.sys_frc, true)}
+                          </strong>
+                        </div>
+                        <div className="stock-strip-cell">
+                          <span className="stock-strip-label">Available</span>
+                          <strong className="stock-strip-val">
+                            {formatPkgFrc(item.avail_pkg, item.avail_frc, true)}
+                          </strong>
+                        </div>
+                        <div className="stock-strip-cell">
+                          <span className="stock-strip-label">Keluar</span>
+                          <strong
+                            className={`stock-strip-val ${
+                              itemOut.isNegative
+                                ? 'stock-out-neg'
+                                : itemOut.hasOutgoing
+                                  ? 'stock-out-pos'
+                                  : 'stock-out-zero'
+                            }`}
+                          >
+                            {formatPkgFrc(itemOut.pkg, itemOut.frc, true)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {peganganErr && (
                         <div className="alert alert-error" role="alert">
-                          {editError}
+                          {peganganErr}
                         </div>
                       )}
-                      <label
-                        className="checkbox-row"
-                        htmlFor={`edit-pegangan-${item.id}`}
-                      >
-                        <input
-                          id={`edit-pegangan-${item.id}`}
-                          type="checkbox"
-                          checked={editPegangan}
-                          onChange={(e) => setEditPegangan(e.target.checked)}
-                          disabled={savingEdit}
-                        />
-                        <span>Item pegangan</span>
-                      </label>
-                      <div className="field">
-                        <label htmlFor={`edit-grup-${item.id}`}>Grup</label>
-                        <select
-                          id={`edit-grup-${item.id}`}
-                          value={editGrup}
-                          onChange={(e) => setEditGrup(e.target.value)}
-                          disabled={savingEdit}
-                        >
-                          <option value="">Belum ada grup</option>
-                          {ALL_GRUP_OPTIONS.map((gLabel) => (
-                            <option key={gLabel} value={gLabel}>
-                              {gLabel}
-                            </option>
-                          ))}
-                          <option value={GRUP_RBT}>RBT (khusus Senin)</option>
-                        </select>
-                      </div>
-                      <div className="grid-2">
-                        <div className="field">
-                          <label htmlFor={`edit-pkg-${item.id}`}>
-                            OnHand/Komp. PKG
+
+                      {isEditing ? (
+                        <div className="inline-panel stack-sm">
+                          <p className="inline-panel-title">
+                            Edit Stok, Grup &amp; Pegangan
+                          </p>
+                          {editError && (
+                            <div className="alert alert-error" role="alert">
+                              {editError}
+                            </div>
+                          )}
+                          <label
+                            className="checkbox-row"
+                            htmlFor={`edit-pegangan-${item.id}`}
+                          >
+                            <input
+                              id={`edit-pegangan-${item.id}`}
+                              type="checkbox"
+                              checked={editPegangan}
+                              onChange={(e) =>
+                                setEditPegangan(e.target.checked)
+                              }
+                              disabled={savingEdit}
+                            />
+                            <span>Item pegangan</span>
                           </label>
-                          <input
-                            id={`edit-pkg-${item.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            value={editPkg}
-                            onChange={(e) => setEditPkg(e.target.value)}
-                            disabled={savingEdit}
-                          />
+                          <div className="field">
+                            <label htmlFor={`edit-grup-${item.id}`}>Grup</label>
+                            <select
+                              id={`edit-grup-${item.id}`}
+                              value={editGrup}
+                              onChange={(e) => setEditGrup(e.target.value)}
+                              disabled={savingEdit}
+                            >
+                              <option value="">Tanpa grup</option>
+                              {ALL_GRUP_OPTIONS.map((gLabel) => (
+                                <option key={gLabel} value={gLabel}>
+                                  {gLabel}
+                                </option>
+                              ))}
+                              <option value={GRUP_RBT}>RBT (Senin)</option>
+                            </select>
+                          </div>
+                          <div className="grid-2">
+                            <div className="field">
+                              <label htmlFor={`edit-pkg-${item.id}`}>
+                                OnHand PKG
+                              </label>
+                              <input
+                                id={`edit-pkg-${item.id}`}
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                placeholder="0"
+                                value={editPkg}
+                                onChange={(e) => setEditPkg(e.target.value)}
+                                disabled={savingEdit}
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`edit-frc-${item.id}`}>
+                                OnHand FRC
+                              </label>
+                              <input
+                                id={`edit-frc-${item.id}`}
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                placeholder="0"
+                                value={editFrc}
+                                onChange={(e) => setEditFrc(e.target.value)}
+                                disabled={savingEdit}
+                              />
+                            </div>
+                          </div>
+                          <div className="grid-2">
+                            <div className="field">
+                              <label htmlFor={`edit-avail-pkg-${item.id}`}>
+                                Available PKG
+                              </label>
+                              <input
+                                id={`edit-avail-pkg-${item.id}`}
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                placeholder="0"
+                                value={editAvailPkg}
+                                onChange={(e) =>
+                                  setEditAvailPkg(e.target.value)
+                                }
+                                disabled={savingEdit}
+                              />
+                            </div>
+                            <div className="field">
+                              <label htmlFor={`edit-avail-frc-${item.id}`}>
+                                Available FRC
+                              </label>
+                              <input
+                                id={`edit-avail-frc-${item.id}`}
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                placeholder="0"
+                                value={editAvailFrc}
+                                onChange={(e) =>
+                                  setEditAvailFrc(e.target.value)
+                                }
+                                disabled={savingEdit}
+                              />
+                            </div>
+                          </div>
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={cancelEdit}
+                              disabled={savingEdit}
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              onClick={() => handleSaveEdit(item.id)}
+                              disabled={savingEdit}
+                            >
+                              {savingEdit ? 'Menyimpan…' : 'Simpan'}
+                            </button>
+                          </div>
                         </div>
-                        <div className="field">
-                          <label htmlFor={`edit-frc-${item.id}`}>
-                            OnHand/Komp. FRC
-                          </label>
-                          <input
-                            id={`edit-frc-${item.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            value={editFrc}
-                            onChange={(e) => setEditFrc(e.target.value)}
-                            disabled={savingEdit}
-                          />
+                      ) : isConfirmingDelete ? (
+                        <div className="inline-panel inline-panel-danger stack-sm">
+                          <p className="inline-panel-title">
+                            Hapus &ldquo;{item.name}&rdquo;?
+                          </p>
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => setConfirmDeleteId(null)}
+                              disabled={isDeleting}
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              onClick={() => handleConfirmDelete(item.id)}
+                              disabled={isDeleting}
+                            >
+                              {isDeleting ? 'Menghapus…' : 'Ya, Hapus'}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                      <div className="grid-2">
-                        <div className="field">
-                          <label htmlFor={`edit-avail-pkg-${item.id}`}>
-                            Available PKG (opsional)
-                          </label>
-                          <input
-                            id={`edit-avail-pkg-${item.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            value={editAvailPkg}
-                            onChange={(e) => setEditAvailPkg(e.target.value)}
-                            disabled={savingEdit}
-                          />
+                      ) : isConfirmingUnlink ? (
+                        <div className="inline-panel stack-sm">
+                          <p className="inline-panel-title">
+                            Lepas barcode{' '}
+                            <span className="num">{item.barcode}</span>?
+                          </p>
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => setConfirmUnlinkId(null)}
+                              disabled={isUnlinking}
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              onClick={() =>
+                                handleConfirmUnlinkBarcode(item.id)
+                              }
+                              disabled={isUnlinking}
+                            >
+                              {isUnlinking ? 'Melepas…' : 'Ya, Lepas'}
+                            </button>
+                          </div>
                         </div>
-                        <div className="field">
-                          <label htmlFor={`edit-avail-frc-${item.id}`}>
-                            Available FRC (opsional)
-                          </label>
-                          <input
-                            id={`edit-avail-frc-${item.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            value={editAvailFrc}
-                            onChange={(e) => setEditAvailFrc(e.target.value)}
-                            disabled={savingEdit}
-                          />
+                      ) : (
+                        <div className="stack-xs">
+                          {onSetItemPegangan && (
+                            <button
+                              type="button"
+                              className={`btn btn-block ${
+                                itemIsPegangan
+                                  ? 'btn-pegangan-release'
+                                  : 'btn-pegangan-mark'
+                              }`}
+                              onClick={() => handleToggleItemPegangan(item)}
+                              disabled={isTogglingPegangan}
+                            >
+                              {isTogglingPegangan
+                                ? 'Menyimpan…'
+                                : itemIsPegangan
+                                  ? 'Lepas Pegangan'
+                                  : 'Tandai Pegangan'}
+                            </button>
+                          )}
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => startEdit(item)}
+                            >
+                              Edit Stok &amp; Grup
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger-outline"
+                              onClick={() => {
+                                setEditingId(null);
+                                setConfirmUnlinkId(null);
+                                setItemActionError('');
+                                setConfirmDeleteId(item.id);
+                              }}
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                          {item.barcode && onLinkBarcode && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-block btn-unlink-barcode"
+                              onClick={() => {
+                                setEditingId(null);
+                                setConfirmDeleteId(null);
+                                setItemActionError('');
+                                setConfirmUnlinkId(item.id);
+                              }}
+                            >
+                              Lepas Barcode
+                            </button>
+                          )}
                         </div>
-                      </div>
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={cancelEdit}
-                          disabled={savingEdit}
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() => handleSaveEdit(item.id)}
-                          disabled={savingEdit}
-                        >
-                          {savingEdit ? 'Menyimpan...' : 'Simpan'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : isConfirmingDelete ? (
-                    <div className="inline-panel inline-panel-danger stack-sm">
-                      <p className="inline-panel-title">
-                        Yakin mau hapus &ldquo;{item.name}&rdquo;?
-                      </p>
-                      <p className="muted-text">
-                        Tindakan ini tidak bisa dibatalkan.
-                      </p>
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => setConfirmDeleteId(null)}
-                          disabled={isDeleting}
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          onClick={() => handleConfirmDelete(item.id)}
-                          disabled={isDeleting}
-                        >
-                          {isDeleting ? 'Menghapus...' : 'Ya, Hapus'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : isConfirmingUnlink ? (
-                    <div className="inline-panel stack-sm">
-                      <p className="inline-panel-title">
-                        Lepas barcode <span className="num">{item.barcode}</span>{' '}
-                        dari &ldquo;{item.name}&rdquo;?
-                      </p>
-                      <p className="muted-text small-note">
-                        Nanti barcode ini bisa ditautkan ulang kapan saja lewat
-                        Scan Barcode.
-                      </p>
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => setConfirmUnlinkId(null)}
-                          disabled={isUnlinking}
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          onClick={() => handleConfirmUnlinkBarcode(item.id)}
-                          disabled={isUnlinking}
-                        >
-                          {isUnlinking ? 'Melepas...' : 'Ya, Lepas'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="stack-sm">
-                      {onSetItemPegangan && (
-                        <button
-                          type="button"
-                          className={`btn btn-block ${
-                            itemIsPegangan
-                              ? 'btn-pegangan-release'
-                              : 'btn-pegangan-mark'
-                          }`}
-                          onClick={() => handleToggleItemPegangan(item)}
-                          disabled={isTogglingPegangan}
-                        >
-                          {isTogglingPegangan
-                            ? 'Menyimpan...'
-                            : itemIsPegangan
-                              ? 'Lepas Pegangan'
-                              : 'Tandai Pegangan'}
-                        </button>
                       )}
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => startEdit(item)}
-                        >
-                          Edit Stok &amp; Grup
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline"
-                          onClick={() => {
-                            setEditingId(null);
-                            setConfirmUnlinkId(null);
-                            setItemActionError('');
-                            setConfirmDeleteId(item.id);
-                          }}
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                      {item.barcode && onLinkBarcode && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-block btn-unlink-barcode"
-                          onClick={() => {
-                            setEditingId(null);
-                            setConfirmDeleteId(null);
-                            setItemActionError('');
-                            setConfirmUnlinkId(item.id);
-                          }}
-                        >
-                          Lepas Barcode
-                        </button>
-                      )}
                     </div>
-                  )}
+                  </SmoothCollapse>
                 </article>
               );
             })}

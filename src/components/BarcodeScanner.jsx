@@ -51,6 +51,8 @@ export default function BarcodeScanner({
   onFoundItem,
   onLinkBarcode,
   buttonLabel = 'Scan Barcode',
+  compact = false,
+  className = '',
   disabled = false,
 }) {
   const [open, setOpen] = useState(false);
@@ -470,9 +472,10 @@ export default function BarcodeScanner({
     <>
       <button
         type="button"
-        className="btn btn-scan btn-block"
+        className={`btn btn-scan ${compact ? 'btn-scan-compact' : 'btn-block'} ${className}`.trim()}
         onClick={handleOpenScanner}
         disabled={disabled}
+        aria-label={buttonLabel}
       >
         <BarcodeIcon />
         <span>{buttonLabel}</span>

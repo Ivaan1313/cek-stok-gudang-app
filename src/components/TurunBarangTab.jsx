@@ -12,7 +12,11 @@ import {
   matchItemByName,
   validateTurunBarangBatch,
 } from '../lib/turunBarang';
+import { useSessionCollapseMap } from '../lib/collapseStorage';
 import BarcodeScanner from './BarcodeScanner';
+import CollapsibleSection from './CollapsibleSection';
+
+const COLLAPSE_STORAGE_KEY = 'cek-stok:collapse:turun-barang';
 
 export default function TurunBarangTab({
   items = [],
@@ -51,6 +55,10 @@ export default function TurunBarangTab({
   const [deletingId, setDeletingId] = useState(null);
   const [listError, setListError] = useState('');
 
+  const collapse = useSessionCollapseMap(COLLAPSE_STORAGE_KEY);
+
+  const formSectionRef = useRef(null);
+  const lsInputRef = useRef(null);
   const draftSeqRef = useRef(0);
   const focusSeqRef = useRef(0);
   const rowRefs = useRef(new Map());
@@ -96,7 +104,6 @@ export default function TurunBarangTab({
     };
   }, [pendingFocus]);
 
-  // Hilangkan efek highlight baris setelah beberapa detik
   useEffect(() => {
     if (!highlightedRow) return;
     const timer = setTimeout(() => {
@@ -105,7 +112,6 @@ export default function TurunBarangTab({
     return () => clearTimeout(timer);
   }, [highlightedRow]);
 
-  // Opsi unik untuk datalist input manual
   const datalistOptions = useMemo(() => {
     const seen = new Set();
     const list = [];
@@ -124,7 +130,6 @@ export default function TurunBarangTab({
     return list;
   }, [items]);
 
-  // Total sementara dari daftar item yang sedang diisi
   const draftTotals = useMemo(() => {
     let totalPkg = 0;
     let totalFrc = 0;
@@ -141,14 +146,28 @@ export default function TurunBarangTab({
     };
   }, [draftItems]);
 
-  // Pengingat kuning non-blocking bila Nomor LS / Pengirim kosong
   const headerWarning = useMemo(
     () => getHeaderWarnings(lsNumber, sender),
     [lsNumber, sender]
   );
 
-  // Riwayat dikelompokkan per (ls_number + note_date + sender)
   const groupedNotes = useMemo(() => groupTurunBarangNotes(notes), [notes]);
+
+  function handleJumpToLsForm() {
+    if (formSectionRef.current) {
+      formSectionRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }
+    if (lsInputRef.current && !lsNumber.trim()) {
+      try {
+        lsInputRef.current.focus({ preventScroll: true });
+      } catch {
+        lsInputRef.current.focus();
+      }
+    }
+  }
 
   function addOrFocusDraftItem({
     itemId = null,
@@ -173,7 +192,6 @@ export default function TurunBarangTab({
     if (existingIdx !== -1) {
       const existing = draftItems[existingIdx];
 
-      // Lengkapi metadata item bila sebelumnya manual dan sekarang cocok dengan scan/master
       if (!existing.itemId && itemId) {
         setDraftItems((prev) =>
           prev.map((row, idx) =>
@@ -193,10 +211,10 @@ export default function TurunBarangTab({
       setPendingFocus({ key: existing.key, select: true, seq });
       setItemBanner({
         type: 'warn',
-        title: 'Item sudah ada di daftar:',
+        title: 'Sudah ada di daftar:',
         name: existing.itemName,
         code: existing.code || code || '',
-        note: 'Nggak dibuat baris dobel ya. Jumlah PKG barisnya sudah difokuskan biar langsung diubah.',
+        note: 'Langsung ubah jumlah PKG di barisnya.',
         stockMeta,
       });
       return;
@@ -220,12 +238,10 @@ export default function TurunBarangTab({
     if (source === 'scan') {
       setItemBanner({
         type: 'success',
-        title: newlyLinked
-          ? 'Barcode ditautkan & masuk daftar:'
-          : 'Item dari scan masuk daftar:',
+        title: newlyLinked ? 'Ditautkan & masuk:' : 'Scan masuk daftar:',
         name: cleanName,
         code: code || '',
-        note: 'Langsung isi jumlah PKG / FRC di barisnya ya.',
+        note: '',
         stockMeta,
       });
     } else {
@@ -255,7 +271,7 @@ export default function TurunBarangTab({
     e.preventDefault();
     const cleanName = manualItemName.trim();
     if (!cleanName) {
-      setManualError('Ketik atau pilih dulu nama item yang mau ditambah ya.');
+      setManualError('Ketik atau pilih nama item dulu ya.');
       return;
     }
 
@@ -356,7 +372,6 @@ export default function TurunBarangTab({
       return;
     }
 
-    // Kosongkan daftar item, tapi Nomor LS / pengirim / tanggal TETAP tampil
     setDraftItems([]);
     setRowErrors({});
     setManualItemName('');
@@ -367,7 +382,7 @@ export default function TurunBarangTab({
     const cleanLs = lsNumber.trim();
     const lsPart = cleanLs ? ` (${cleanLs})` : '';
     setFormSuccess(
-      `${validation.totals.itemCount} item turun barang${lsPart} berhasil disimpan — Total ${formatPkgFrc(
+      `${validation.totals.itemCount} item${lsPart} tersimpan · Total ${formatPkgFrc(
         validation.totals.totalPkg,
         validation.totals.totalFrc
       )}.`
@@ -388,45 +403,84 @@ export default function TurunBarangTab({
     setConfirmDeleteId(null);
   }
 
-  return (
-    <div className="stack-lg">
-      <section className="card stack-md">
-        <div>
-          <h2 className="section-title">Catat Turun Barang</h2>
-          <p className="muted-text">
-            Isi Nomor LS, pengirim, dan tanggal sekali di atas, lalu tambah
-            semua item yang turun sekaligus.
-          </p>
-        </div>
+  const stickyLsLabel = lsNumber.trim() || 'Form LS';
+  const stickyMeta = [
+    sender.trim() || null,
+    formatDateID(noteDate || today),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
-        {/* 1. Nomor LS, 2. Nama pengirim, 3. Tanggal */}
-        <div className="stack-sm">
+  return (
+    <div className="tab-view">
+      {/* Sticky bar: ringkasan form LS + tombol Scan & Simpan cepat */}
+      <div className="tab-sticky-bar">
+        <div className="sticky-tb-row">
+          <button
+            type="button"
+            className="sticky-ls-pill"
+            onClick={handleJumpToLsForm}
+            aria-label="Ke form nomor LS dan pengirim"
+          >
+            <span className="sticky-ls-title">{stickyLsLabel}</span>
+            <span className="sticky-ls-sub num">
+              {stickyMeta}
+              {draftItems.length > 0
+                ? ` · ${draftItems.length} item (${formatPkgFrc(
+                    draftTotals.totalPkg,
+                    draftTotals.totalFrc,
+                    true
+                  )})`
+                : ''}
+            </span>
+          </button>
+
+          <div className="sticky-tb-actions">
+            <BarcodeScanner
+              items={items}
+              onFoundItem={handleFoundScannedItem}
+              onLinkBarcode={onLinkBarcode}
+              buttonLabel="Scan"
+              compact
+              disabled={saving || (loading && items.length === 0)}
+            />
+            {draftItems.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-compact-inline num"
+                onClick={handleSaveAll}
+                disabled={saving}
+              >
+                {saving ? '…' : `Simpan (${draftItems.length})`}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Form header LS/pengirim/tanggal ringkas + daftar item terpilih */}
+      <section
+        ref={formSectionRef}
+        className="card tb-form-card stack-sm"
+      >
+        <div className="grid-2">
           <div className="field">
             <label htmlFor="tb-ls">Nomor LS</label>
             <input
+              ref={lsInputRef}
               id="tb-ls"
               type="text"
-              placeholder="Contoh: LS-1234 (opsional)"
+              placeholder="LS-1234"
               value={lsNumber}
               onChange={(e) => setLsNumber(e.target.value)}
               disabled={saving}
+              autoComplete="off"
+              spellCheck={false}
             />
           </div>
 
           <div className="field">
-            <label htmlFor="tb-sender">Nama Pengirim</label>
-            <input
-              id="tb-sender"
-              type="text"
-              placeholder="Nama supir / pemasok (opsional)"
-              value={sender}
-              onChange={(e) => setSender(e.target.value)}
-              disabled={saving}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="tb-date">Tanggal Turun</label>
+            <label htmlFor="tb-date">Tanggal</label>
             <input
               id="tb-date"
               type="date"
@@ -437,62 +491,66 @@ export default function TurunBarangTab({
           </div>
         </div>
 
+        <div className="field">
+          <label htmlFor="tb-sender">Pengirim</label>
+          <input
+            id="tb-sender"
+            type="text"
+            placeholder="Supir / pemasok (opsional)"
+            value={sender}
+            onChange={(e) => setSender(e.target.value)}
+            disabled={saving}
+            autoComplete="off"
+          />
+        </div>
+
         <hr className="tb-divider" />
 
-        {/* 4. Scan Barcode & Tambah Item Manual */}
-        <div className="stack-md">
-          <BarcodeScanner
-            items={items}
-            onFoundItem={handleFoundScannedItem}
-            onLinkBarcode={onLinkBarcode}
-            buttonLabel="Scan Barcode"
-            disabled={saving || (loading && items.length === 0)}
-          />
-
-          <form
-            onSubmit={handleAddManualSubmit}
-            className="tb-manual-box stack-sm"
-            noValidate
-          >
-            <div className="field">
-              <label htmlFor="tb-manual-item">Tambah Item Manual</label>
-              <input
-                id="tb-manual-item"
-                type="text"
-                list="tb-items-datalist"
-                placeholder="Ketik atau pilih nama item..."
-                value={manualItemName}
-                onChange={(e) => {
-                  setManualItemName(e.target.value);
-                  if (manualError) setManualError('');
-                }}
-                disabled={saving}
-              />
-              <datalist id="tb-items-datalist">
-                {datalistOptions.map((opt) => (
-                  <option key={opt.id} value={opt.name}>
-                    {opt.code ? `${opt.code} - ${opt.name}` : opt.name}
-                  </option>
-                ))}
-              </datalist>
-            </div>
-
-            {manualError && (
-              <p className="tb-draft-row-error-text" role="alert">
-                {manualError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="btn btn-secondary btn-block"
+        <form
+          onSubmit={handleAddManualSubmit}
+          className="tb-manual-inline"
+          noValidate
+        >
+          <div className="field sticky-search-field">
+            <input
+              id="tb-manual-item"
+              type="text"
+              list="tb-items-datalist"
+              placeholder="Tambah item manual…"
+              value={manualItemName}
+              onChange={(e) => {
+                setManualItemName(e.target.value);
+                if (manualError) setManualError('');
+              }}
               disabled={saving}
-            >
-              Tambah Item
-            </button>
-          </form>
+              aria-label="Tambah item manual"
+              autoComplete="off"
+            />
+            <datalist id="tb-items-datalist">
+              {datalistOptions.map((opt) => (
+                <option key={opt.id} value={opt.name}>
+                  {opt.code ? `${opt.code} - ${opt.name}` : opt.name}
+                </option>
+              ))}
+            </datalist>
+          </div>
+          <button
+            type="submit"
+            className="btn btn-secondary btn-compact-inline"
+            disabled={saving}
+          >
+            Tambah
+          </button>
+        </form>
 
-          {itemBanner && (() => {
+        {manualError && (
+          <p className="tb-draft-row-error-text" role="alert">
+            {manualError}
+          </p>
+        )}
+
+        {itemBanner &&
+          (() => {
             const scanOut = itemBanner.stockMeta
               ? getItemOut(
                   itemBanner.stockMeta.sysPkg,
@@ -519,7 +577,7 @@ export default function TurunBarangTab({
                   )}
                   {itemBanner.stockMeta && scanOut && (
                     <div className="scan-banner-stock num">
-                      OnHand/Komp:{' '}
+                      Komp:{' '}
                       <strong>
                         {formatPkgFrc(
                           itemBanner.stockMeta.sysPkg,
@@ -538,8 +596,7 @@ export default function TurunBarangTab({
                       {' · '}Keluar:{' '}
                       <strong>
                         {formatPkgFrc(scanOut.pkg, scanOut.frc, true)}
-                      </strong>{' '}
-                      <span className="scan-banner-unit">(PKG/FRC)</span>
+                      </strong>
                     </div>
                   )}
                 </div>
@@ -554,159 +611,152 @@ export default function TurunBarangTab({
             );
           })()}
 
-          {/* DAFTAR ITEM di form */}
-          <div className="tb-draft-section stack-sm">
-            <div className="section-head">
-              <h3 className="tb-draft-title">
-                Daftar Item ({draftItems.length})
-              </h3>
-              {draftItems.length > 0 && (
-                <span className="stock-pill num">
-                  Total:{' '}
-                  <strong>
-                    {formatPkgFrc(draftTotals.totalPkg, draftTotals.totalFrc)}
-                  </strong>
-                </span>
-              )}
-            </div>
-
-            {draftItems.length === 0 ? (
-              <div className="tb-draft-empty muted-text">
-                Belum ada item di daftar. Scan barcode atau ketik manual di atas
-                untuk mulai menambah item ya.
-              </div>
-            ) : (
-              <div className="stack-sm">
-                {draftItems.map((row, idx) => {
-                  const rowError = rowErrors[row.key];
-                  const isHighlighted = highlightedRow?.key === row.key;
-                  const isDuplicateHighlight =
-                    isHighlighted && highlightedRow?.reason === 'duplicate';
-
-                  const rowClass = [
-                    'tb-draft-row',
-                    rowError ? 'tb-draft-row-error' : '',
-                    isHighlighted && !rowError ? 'tb-draft-row-highlight' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ');
-
-                  return (
-                    <div
-                      key={row.key}
-                      ref={(el) => {
-                        if (el) {
-                          rowRefs.current.set(row.key, el);
-                        } else {
-                          rowRefs.current.delete(row.key);
-                        }
-                      }}
-                      className={rowClass}
-                    >
-                      <div className="tb-draft-row-head">
-                        <div className="item-identity">
-                          <div className="tb-draft-row-name-wrap">
-                            <span className="tb-draft-index num">
-                              {idx + 1}.
-                            </span>
-                            <span className="tb-draft-name">
-                              {row.itemName}
-                            </span>
-                          </div>
-                          <div className="item-meta-pills">
-                            {row.code && (
-                              <span className="code-pill">{row.code}</span>
-                            )}
-                            {isDuplicateHighlight && (
-                              <span className="badge badge-selisih">
-                                Sudah ada di daftar
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline tb-draft-row-remove"
-                          onClick={() => handleRemoveDraftRow(row.key)}
-                          disabled={saving}
-                          aria-label={`Hapus ${row.itemName} dari daftar`}
-                        >
-                          Hapus
-                        </button>
-                      </div>
-
-                      <div className="grid-2">
-                        <div className="field">
-                          <label htmlFor={`tb-pkg-${row.key}`}>
-                            Jumlah PKG
-                          </label>
-                          <input
-                            ref={(el) => {
-                              if (el) {
-                                pkgInputRefs.current.set(row.key, el);
-                              } else {
-                                pkgInputRefs.current.delete(row.key);
-                              }
-                            }}
-                            id={`tb-pkg-${row.key}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            className="input-big-num"
-                            value={row.qtyPkg}
-                            onChange={(e) =>
-                              handleDraftQtyChange(
-                                row.key,
-                                'qtyPkg',
-                                e.target.value
-                              )
-                            }
-                            disabled={saving}
-                          />
-                        </div>
-
-                        <div className="field">
-                          <label htmlFor={`tb-frc-${row.key}`}>
-                            Jumlah FRC
-                          </label>
-                          <input
-                            id={`tb-frc-${row.key}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            placeholder="0"
-                            className="input-big-num"
-                            value={row.qtyFrc}
-                            onChange={(e) =>
-                              handleDraftQtyChange(
-                                row.key,
-                                'qtyFrc',
-                                e.target.value
-                              )
-                            }
-                            disabled={saving}
-                          />
-                        </div>
-                      </div>
-
-                      {rowError && (
-                        <p className="tb-draft-row-error-text" role="alert">
-                          {rowError}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+        {/* Daftar item terpilih ringkas */}
+        <div className="tb-draft-section stack-xs">
+          <div className="section-head">
+            <h2 className="tb-draft-title">
+              Item Dipilih (<span className="num">{draftItems.length}</span>)
+            </h2>
+            {draftItems.length > 0 && (
+              <span className="stock-pill-inline num">
+                Total{' '}
+                <strong>
+                  {formatPkgFrc(draftTotals.totalPkg, draftTotals.totalFrc, true)}
+                </strong>
+              </span>
             )}
           </div>
+
+          {draftItems.length === 0 ? (
+            <p className="muted-text small-note tb-draft-empty-inline">
+              Scan barcode atau ketik item di atas.
+            </p>
+          ) : (
+            <div className="compact-list tb-draft-list">
+              {draftItems.map((row, idx) => {
+                const rowError = rowErrors[row.key];
+                const isHighlighted = highlightedRow?.key === row.key;
+                const isDuplicateHighlight =
+                  isHighlighted && highlightedRow?.reason === 'duplicate';
+
+                const rowClass = [
+                  'tb-draft-compact-row',
+                  rowError ? 'tb-draft-row-error' : '',
+                  isHighlighted && !rowError ? 'tb-draft-row-highlight' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                return (
+                  <div
+                    key={row.key}
+                    ref={(el) => {
+                      if (el) {
+                        rowRefs.current.set(row.key, el);
+                      } else {
+                        rowRefs.current.delete(row.key);
+                      }
+                    }}
+                    className={rowClass}
+                  >
+                    <div className="tb-draft-compact-top">
+                      <div className="tb-draft-compact-ident">
+                        <span className="tb-draft-index num">{idx + 1}.</span>
+                        <span className="tb-draft-compact-name">
+                          {row.itemName}
+                        </span>
+                        {row.code && (
+                          <span className="row-meta-code">{row.code}</span>
+                        )}
+                        {isDuplicateHighlight && (
+                          <span className="badge badge-compact badge-selisih">
+                            Sudah ada
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline tb-draft-compact-remove"
+                        onClick={() => handleRemoveDraftRow(row.key)}
+                        disabled={saving}
+                        aria-label={`Hapus ${row.itemName} dari daftar`}
+                      >
+                        Hapus
+                      </button>
+                    </div>
+
+                    <div className="grid-2 tb-draft-qty-grid">
+                      <label
+                        className="tb-qty-inline"
+                        htmlFor={`tb-pkg-${row.key}`}
+                      >
+                        <span className="tb-qty-unit">PKG</span>
+                        <input
+                          ref={(el) => {
+                            if (el) {
+                              pkgInputRefs.current.set(row.key, el);
+                            } else {
+                              pkgInputRefs.current.delete(row.key);
+                            }
+                          }}
+                          id={`tb-pkg-${row.key}`}
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="1"
+                          placeholder="0"
+                          className="tb-qty-input num"
+                          value={row.qtyPkg}
+                          onChange={(e) =>
+                            handleDraftQtyChange(
+                              row.key,
+                              'qtyPkg',
+                              e.target.value
+                            )
+                          }
+                          disabled={saving}
+                        />
+                      </label>
+
+                      <label
+                        className="tb-qty-inline"
+                        htmlFor={`tb-frc-${row.key}`}
+                      >
+                        <span className="tb-qty-unit">FRC</span>
+                        <input
+                          id={`tb-frc-${row.key}`}
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="1"
+                          placeholder="0"
+                          className="tb-qty-input num"
+                          value={row.qtyFrc}
+                          onChange={(e) =>
+                            handleDraftQtyChange(
+                              row.key,
+                              'qtyFrc',
+                              e.target.value
+                            )
+                          }
+                          disabled={saving}
+                        />
+                      </label>
+                    </div>
+
+                    {rowError && (
+                      <p className="tb-draft-row-error-text" role="alert">
+                        {rowError}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Pengingat visual (kuning) bila Nomor LS atau Pengirim kosong */}
         {draftItems.length > 0 && headerWarning && (
           <div className="alert alert-warn" role="status">
             {headerWarning}
@@ -732,30 +782,29 @@ export default function TurunBarangTab({
           </div>
         )}
 
-        {/* 5. Tombol besar Simpan Semua */}
         <button
           type="button"
-          className="btn btn-primary btn-block tb-save-btn"
+          className="btn btn-primary btn-block"
           onClick={handleSaveAll}
           disabled={saving}
         >
           {saving
-            ? 'Menyimpan...'
+            ? 'Menyimpan…'
             : draftItems.length > 0
               ? `Simpan Semua (${draftItems.length} item)`
               : 'Simpan Semua'}
         </button>
       </section>
 
-      {/* RIWAYAT DI BAWAH FORM (dikelompokkan per LS + tanggal + pengirim) */}
+      {/* Riwayat per LS terlipat (default hanya LS terbaru terbuka) */}
       <section className="stack-sm">
         <div className="section-head">
           <h2 className="section-title">
-            Riwayat Turun Barang ({notes.length})
+            Riwayat per LS (<span className="num">{groupedNotes.length}</span>)
           </h2>
-          {groupedNotes.length > 0 && (
+          {notes.length > 0 && (
             <span className="muted-text small-note num">
-              {groupedNotes.length} grup
+              {notes.length} baris
             </span>
           )}
         </div>
@@ -768,115 +817,105 @@ export default function TurunBarangTab({
 
         {loading && notes.length === 0 ? (
           <div className="card empty-state">
-            <p className="muted-text">Lagi ambil catatan turun barang...</p>
+            <p className="muted-text">Memuat riwayat turun barang…</p>
           </div>
         ) : groupedNotes.length === 0 ? (
           <div className="card empty-state">
-            <p className="empty-title">Belum ada catatan turun barang</p>
+            <p className="empty-title">Belum ada catatan</p>
             <p className="muted-text">
-              Kalau ada barang masuk atau turun dari mobil, langsung catat di
-              form atas biar nggak kelupaan.
+              Catat barang turun lewat form di atas.
             </p>
           </div>
         ) : (
-          <div className="stack-md">
-            {groupedNotes.map((group) => (
-              <article key={group.key} className="card tb-group-card">
-                <header className="tb-group-header">
-                  <div className="tb-group-title-row">
-                    <div className="item-identity">
-                      <h3
-                        className={`tb-group-ls ${
-                          group.hasLsNumber ? '' : 'tb-group-ls-empty'
-                        }`}
-                      >
-                        {group.lsLabel}
-                      </h3>
-                      <span className="date-pill">
-                        {formatDateID(group.noteDate)}
-                      </span>
-                    </div>
+          <div className="stack-xs">
+            {groupedNotes.map((group, idx) => {
+              const defaultOpen = idx === 0;
+              const isOpen = collapse.getOpen(group.key, defaultOpen);
+              const groupSubtitle = [
+                formatDateID(group.noteDate),
+                group.sender || null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
 
-                    <div className="tb-group-summary-pills">
-                      <span className="badge badge-done num">
-                        {group.itemCount} item
-                      </span>
-                      <span className="stock-pill num">
-                        <strong>
-                          {formatPkgFrc(group.totalPkg, group.totalFrc)}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
+              return (
+                <CollapsibleSection
+                  key={group.key}
+                  title={group.lsLabel}
+                  subtitle={groupSubtitle}
+                  badge={
+                    <span className="stock-pill-inline num">
+                      {formatPkgFrc(group.totalPkg, group.totalFrc, true)}
+                    </span>
+                  }
+                  count={group.itemCount}
+                  variant="default"
+                  open={isOpen}
+                  onToggle={() => collapse.toggle(group.key, isOpen)}
+                >
+                  <div className="compact-list">
+                    {group.notes.map((note) => {
+                      const isConfirming = confirmDeleteId === note.id;
+                      const isDeleting = deletingId === note.id;
 
-                  <div className="tb-group-sender">
-                    <span className="muted-text">Pengirim:</span>{' '}
-                    <strong>{group.sender || '-'}</strong>
-                  </div>
-                </header>
+                      return (
+                        <div key={note.id} className="tb-history-row">
+                          <div className="tb-history-row-main">
+                            <span className="tb-history-name">
+                              {note.item_name}
+                            </span>
+                            <span className="tb-history-right">
+                              <span className="row-stock num">
+                                {note.qty_pkg}/{note.qty_frc}
+                              </span>
+                              {!isConfirming && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-outline tb-history-del-btn"
+                                  onClick={() => {
+                                    setListError('');
+                                    setConfirmDeleteId(note.id);
+                                  }}
+                                  aria-label={`Hapus catatan ${note.item_name}`}
+                                >
+                                  Hapus
+                                </button>
+                              )}
+                            </span>
+                          </div>
 
-                <div className="tb-group-items">
-                  {group.notes.map((note) => {
-                    const isConfirming = confirmDeleteId === note.id;
-                    const isDeleting = deletingId === note.id;
-
-                    return (
-                      <div key={note.id} className="tb-group-item">
-                        <div className="tb-group-item-top">
-                          <span className="tb-group-item-name">
-                            {note.item_name}
-                          </span>
-                          <span className="stock-pill num">
-                            <strong>
-                              {note.qty_pkg} PKG / {note.qty_frc} FRC
-                            </strong>
-                          </span>
-                        </div>
-
-                        {isConfirming ? (
-                          <div className="inline-panel inline-panel-danger stack-sm">
-                            <p className="inline-panel-title">
-                              Hapus catatan turun barang ini?
-                            </p>
-                            <div className="btn-row">
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                onClick={() => setConfirmDeleteId(null)}
-                                disabled={isDeleting}
-                              >
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger"
-                                onClick={() => handleDelete(note.id)}
-                                disabled={isDeleting}
-                              >
-                                {isDeleting ? 'Menghapus...' : 'Ya, Hapus'}
-                              </button>
+                          {isConfirming && (
+                            <div className="inline-panel inline-panel-danger stack-sm">
+                              <p className="inline-panel-title">
+                                Hapus catatan ini?
+                              </p>
+                              <div className="btn-row">
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  disabled={isDeleting}
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger"
+                                  onClick={() => handleDelete(note.id)}
+                                  disabled={isDeleting}
+                                >
+                                  {isDeleting ? 'Menghapus…' : 'Ya, Hapus'}
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="btn-row-end">
-                            <button
-                              type="button"
-                              className="btn btn-danger-outline tb-group-delete-btn"
-                              onClick={() => {
-                                setListError('');
-                                setConfirmDeleteId(note.id);
-                              }}
-                            >
-                              Hapus Catatan
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CollapsibleSection>
+              );
+            })}
           </div>
         )}
       </section>

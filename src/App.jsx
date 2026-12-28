@@ -51,6 +51,25 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [globalError, setGlobalError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
+  const topbarRef = useRef(null);
+  const [topbarHeight, setTopbarHeight] = useState(60);
+
+  useEffect(() => {
+    const el = topbarRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) setTopbarHeight(h);
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [session]);
 
   const today = getTodayDateStr();
 
@@ -994,8 +1013,11 @@ export default function App() {
   );
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
+    <div
+      className="app-shell"
+      style={{ '--topbar-height': `${topbarHeight}px` }}
+    >
+      <header className="topbar" ref={topbarRef}>
         <div className="topbar-inner">
           <div className="topbar-brand">
             <h1 className="topbar-title">Cek Stok Gudang</h1>
