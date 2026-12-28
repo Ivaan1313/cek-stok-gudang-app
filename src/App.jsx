@@ -598,11 +598,13 @@ export default function App() {
 
         {activeTab === 'turun_barang' && (
           <TurunBarangTab
+            items={items}
             notes={turunBarang}
             today={today}
             loading={dataLoading}
             onAddNote={handleAddTurunBarang}
             onDeleteNote={handleDeleteTurunBarang}
+            onLinkBarcode={handleLinkBarcode}
           />
         )}
 

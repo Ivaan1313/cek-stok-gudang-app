@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatDateID, parseNonNegInt } from '../lib/format';
+import BarcodeScanner from './BarcodeScanner';
 
 export default function TurunBarangTab({
+  items = [],
   notes,
   today,
   loading,
   onAddNote,
   onDeleteNote,
+  onLinkBarcode,
 }) {
   const [itemName, setItemName] = useState('');
   const [qtyPkg, setQtyPkg] = useState('');
@@ -18,10 +21,65 @@ export default function TurunBarangTab({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [scanFeedback, setScanFeedback] = useState(null);
+  const [pendingFocusSeq, setPendingFocusSeq] = useState(0);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [listError, setListError] = useState('');
+
+  const formCardRef = useRef(null);
+  const pkgInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!pendingFocusSeq) return;
+    let raf1 = 0;
+    let raf2 = 0;
+
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (formCardRef.current) {
+          formCardRef.current.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+          });
+        }
+        const pkgInput =
+          pkgInputRef.current || document.getElementById('tb-pkg');
+        if (pkgInput) {
+          try {
+            pkgInput.focus({ preventScroll: true });
+          } catch {
+            pkgInput.focus();
+          }
+        }
+        setPendingFocusSeq(0);
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [pendingFocusSeq]);
+
+  function handleFoundScannedItem({ item, scannedValue, newlyLinked }) {
+    if (!item) return;
+
+    setItemName(item.name || '');
+    setFormError('');
+    setFormSuccess('');
+    setScanFeedback({
+      itemId: item.id,
+      name: item.name,
+      code: item.code,
+      sysPkg: item.sys_pkg,
+      sysFrc: item.sys_frc,
+      scannedValue,
+      newlyLinked: Boolean(newlyLinked),
+    });
+    setPendingFocusSeq((n) => n + 1);
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -73,6 +131,7 @@ export default function TurunBarangTab({
     setSender('');
     setLsNumber('');
     setNoteDate(today);
+    setScanFeedback(null);
     setFormSuccess(`Catatan turun barang "${cleanName}" berhasil disimpan.`);
   }
 
@@ -92,11 +151,47 @@ export default function TurunBarangTab({
 
   return (
     <div className="stack-lg">
-      <section className="card">
-        <h2 className="section-title">Catat Turun Barang</h2>
-        <p className="muted-text">
-          Catat barang yang baru datang ke gudang biar gampang dicocokkan nanti.
-        </p>
+      <section ref={formCardRef} className="card stack-md">
+        <div>
+          <h2 className="section-title">Catat Turun Barang</h2>
+          <p className="muted-text">
+            Catat barang yang baru datang ke gudang biar gampang dicocokkan
+            nanti.
+          </p>
+        </div>
+
+        <BarcodeScanner
+          items={items}
+          onFoundItem={handleFoundScannedItem}
+          onLinkBarcode={onLinkBarcode}
+          buttonLabel="Scan Barcode"
+          disabled={saving || (loading && items.length === 0)}
+        />
+
+        {scanFeedback && (
+          <div className="alert alert-success alert-dismissible" role="status">
+            <div>
+              <strong>
+                {scanFeedback.newlyLinked
+                  ? 'Barcode ditautkan & dipilih:'
+                  : 'Item dari scan terpilih:'}
+              </strong>{' '}
+              {scanFeedback.name}
+              {scanFeedback.code ? ` (${scanFeedback.code})` : ''} · Stok
+              komputer{' '}
+              <strong className="num">
+                {scanFeedback.sysPkg} PKG / {scanFeedback.sysFrc} FRC
+              </strong>
+            </div>
+            <button
+              type="button"
+              className="btn-inline-close"
+              onClick={() => setScanFeedback(null)}
+            >
+              Tutup
+            </button>
+          </div>
+        )}
 
         {formError && (
           <div className="alert alert-error" role="alert">
@@ -127,6 +222,7 @@ export default function TurunBarangTab({
             <div className="field">
               <label htmlFor="tb-pkg">Jumlah PKG</label>
               <input
+                ref={pkgInputRef}
                 id="tb-pkg"
                 type="number"
                 inputMode="numeric"
