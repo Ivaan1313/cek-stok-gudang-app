@@ -4,6 +4,7 @@ import {
   parseMontokNumber,
   parseMontokText,
 } from '../src/lib/montok.js';
+import { formatPkgFrc, getItemOut } from '../src/lib/format.js';
 
 // Data uji sintetis (buatan sendiri, BUKAN data stok asli)
 const SYNTHETIC_MONTOK_TEXT = `
@@ -200,4 +201,44 @@ assert.deepEqual(parsedFromCoords, [
   },
 ]);
 
-console.log('Semua uji parser MONTOK lolos! (total 11 skenario)');
+// 5. Uji sintetis helper hitung Item Keluar = OnHand - Available per komponen (tanpa konversi PKG)
+assert.deepEqual(getItemOut(151, 0, 75, 5), {
+  pkg: 76,
+  frc: -5,
+  hasOutgoing: true,
+  isNegative: true,
+});
+
+assert.deepEqual(getItemOut(10, 20, 10, 20), {
+  pkg: 0,
+  frc: 0,
+  hasOutgoing: false,
+  isNegative: false,
+});
+
+assert.deepEqual(getItemOut(25, 12, 20, 4), {
+  pkg: 5,
+  frc: 8,
+  hasOutgoing: true,
+  isNegative: false,
+});
+
+assert.deepEqual(getItemOut(0, 5, 2, 10), {
+  pkg: -2,
+  frc: -5,
+  hasOutgoing: true,
+  isNegative: true,
+});
+
+assert.deepEqual(getItemOut(0, 0, undefined, null), {
+  pkg: 0,
+  frc: 0,
+  hasOutgoing: false,
+  isNegative: false,
+});
+
+assert.equal(formatPkgFrc(76, -5), '76 PKG / -5 FRC');
+assert.equal(formatPkgFrc(76, -5, true), '76/-5');
+assert.equal(formatPkgFrc(-0, null), '0 PKG / 0 FRC');
+
+console.log('Semua uji parser MONTOK & hitung Item Keluar lolos! (total 16 skenario)');

@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDateID,
+  formatPkgFrc,
   formatTodayLongID,
   getCheckStatus,
+  getItemOut,
   parseNonNegInt,
 } from '../lib/format';
 import BarcodeScanner from './BarcodeScanner';
@@ -45,6 +47,13 @@ function CheckItemCard({
   const snapshotDiffersFromCurrent =
     todayCheck &&
     (todayCheck.sys_pkg !== item.sys_pkg || todayCheck.sys_frc !== item.sys_frc);
+
+  const itemOut = getItemOut(
+    item.sys_pkg,
+    item.sys_frc,
+    item.avail_pkg,
+    item.avail_frc
+  );
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -95,18 +104,28 @@ function CheckItemCard({
     >
       {isScanHighlighted && scanHighlightMeta && (
         <div className="scan-card-banner" role="status">
-          <strong>
-            {scanHighlightMeta.newlyLinked
-              ? 'Barcode berhasil ditautkan!'
-              : 'Hasil scan ketemu!'}
-          </strong>{' '}
-          <span>
-            {item.name}
-            {item.code ? ` (${item.code})` : ''} · Komputer{' '}
-            <strong className="num">
-              {item.sys_pkg} PKG / {item.sys_frc} FRC
+          <div>
+            <strong>
+              {scanHighlightMeta.newlyLinked
+                ? 'Barcode berhasil ditautkan!'
+                : 'Hasil scan ketemu!'}
+            </strong>{' '}
+            <span>
+              {item.name}
+              {item.code ? ` (${item.code})` : ''}
+            </span>
+          </div>
+          <div className="scan-banner-stock num">
+            OnHand/Komp:{' '}
+            <strong>{formatPkgFrc(item.sys_pkg, item.sys_frc, true)}</strong>
+            {' · '}Avail:{' '}
+            <strong>
+              {formatPkgFrc(item.avail_pkg, item.avail_frc, true)}
             </strong>
-          </span>
+            {' · '}Keluar:{' '}
+            <strong>{formatPkgFrc(itemOut.pkg, itemOut.frc, true)}</strong>{' '}
+            <span className="scan-banner-unit">(PKG/FRC)</span>
+          </div>
         </div>
       )}
 
@@ -145,11 +164,33 @@ function CheckItemCard({
         </div>
       )}
 
-      <div className="sys-stock-row">
-        <span>Stok komputer sekarang:</span>
-        <strong className="num">
-          {item.sys_pkg} PKG / {item.sys_frc} FRC
-        </strong>
+      <div className="stock-summary-box">
+        <div className="stock-summary-row">
+          <span className="stock-summary-label">OnHand/Komputer</span>
+          <strong className="stock-summary-val num">
+            {formatPkgFrc(item.sys_pkg, item.sys_frc)}
+          </strong>
+        </div>
+        <div className="stock-summary-row">
+          <span className="stock-summary-label">Available</span>
+          <strong className="stock-summary-val num">
+            {formatPkgFrc(item.avail_pkg, item.avail_frc)}
+          </strong>
+        </div>
+        <div className="stock-summary-row stock-summary-row-out">
+          <span className="stock-summary-label">Item Keluar</span>
+          <strong
+            className={`stock-summary-val num ${
+              itemOut.isNegative
+                ? 'stock-out-neg'
+                : itemOut.hasOutgoing
+                  ? 'stock-out-pos'
+                  : 'stock-out-zero'
+            }`}
+          >
+            {formatPkgFrc(itemOut.pkg, itemOut.frc)}
+          </strong>
+        </div>
       </div>
 
       {snapshotDiffersFromCurrent && (
@@ -302,6 +343,8 @@ export default function HariIniTab({
       code: item.code,
       sysPkg: item.sys_pkg,
       sysFrc: item.sys_frc,
+      availPkg: item.avail_pkg ?? 0,
+      availFrc: item.avail_frc ?? 0,
       scannedValue,
       newlyLinked: Boolean(newlyLinked),
     });
@@ -442,29 +485,53 @@ export default function HariIniTab({
         disabled={loading && items.length === 0}
       />
 
-      {scanFeedback && (
-        <div className="alert alert-success alert-dismissible" role="status">
-          <div>
-            <strong>
-              {scanFeedback.newlyLinked
-                ? 'Barcode ditautkan & ketemu:'
-                : 'Hasil scan ketemu:'}
-            </strong>{' '}
-            {scanFeedback.name}
-            {scanFeedback.code ? ` (${scanFeedback.code})` : ''} · Komputer{' '}
-            <strong className="num">
-              {scanFeedback.sysPkg} PKG / {scanFeedback.sysFrc} FRC
-            </strong>
+      {scanFeedback && (() => {
+        const scanOut = getItemOut(
+          scanFeedback.sysPkg,
+          scanFeedback.sysFrc,
+          scanFeedback.availPkg,
+          scanFeedback.availFrc
+        );
+        return (
+          <div className="alert alert-success alert-dismissible" role="status">
+            <div>
+              <div>
+                <strong>
+                  {scanFeedback.newlyLinked
+                    ? 'Barcode ditautkan & ketemu:'
+                    : 'Hasil scan ketemu:'}
+                </strong>{' '}
+                {scanFeedback.name}
+                {scanFeedback.code ? ` (${scanFeedback.code})` : ''}
+              </div>
+              <div className="scan-banner-stock num">
+                OnHand/Komp:{' '}
+                <strong>
+                  {formatPkgFrc(scanFeedback.sysPkg, scanFeedback.sysFrc, true)}
+                </strong>
+                {' · '}Avail:{' '}
+                <strong>
+                  {formatPkgFrc(
+                    scanFeedback.availPkg,
+                    scanFeedback.availFrc,
+                    true
+                  )}
+                </strong>
+                {' · '}Keluar:{' '}
+                <strong>{formatPkgFrc(scanOut.pkg, scanOut.frc, true)}</strong>{' '}
+                <span className="scan-banner-unit">(PKG/FRC)</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-inline-close"
+              onClick={() => setScanFeedback(null)}
+            >
+              Tutup
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn-inline-close"
-            onClick={() => setScanFeedback(null)}
-          >
-            Tutup
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {lastFeedback && (
         <div className="alert alert-success" role="status">

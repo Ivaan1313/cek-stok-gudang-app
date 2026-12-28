@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { parseNonNegInt } from '../lib/format';
+import { formatPkgFrc, getItemOut, parseNonNegInt } from '../lib/format';
 
 const PREVIEW_LIMIT = 15;
 
@@ -26,16 +26,20 @@ export default function ItemTab({
   const [name, setName] = useState('');
   const [sysPkg, setSysPkg] = useState('');
   const [sysFrc, setSysFrc] = useState('');
+  const [availPkg, setAvailPkg] = useState('');
+  const [availFrc, setAvailFrc] = useState('');
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
   const [savingNew, setSavingNew] = useState(false);
 
   const [search, setSearch] = useState('');
 
-  // State edit stok komputer per item
+  // State edit stok item
   const [editingId, setEditingId] = useState(null);
   const [editPkg, setEditPkg] = useState('');
   const [editFrc, setEditFrc] = useState('');
+  const [editAvailPkg, setEditAvailPkg] = useState('');
+  const [editAvailFrc, setEditAvailFrc] = useState('');
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -66,24 +70,37 @@ export default function ItemTab({
     const rows = [];
     const matchedRows = [];
     const newRows = [];
-    let negativePkgCount = 0;
+    let negativeCount = 0;
 
     for (const parsed of montokPreview.items) {
       const existingMatches = existingByCode.get(parsed.code) || [];
       const isMatched = existingMatches.length > 0;
       const safePkg = Math.max(0, parsed.onhandPkg);
       const safeFrc = Math.max(0, parsed.onhandFrc);
+      const rawAvailPkg = parsed.availPkg ?? 0;
+      const rawAvailFrc = parsed.availFrc ?? 0;
+      const safeAvailPkg = Math.max(0, rawAvailPkg);
+      const safeAvailFrc = Math.max(0, rawAvailFrc);
+      const negativeOnHand =
+        parsed.negativePkg || parsed.onhandPkg < 0 || parsed.onhandFrc < 0;
+      const negativeAvail = rawAvailPkg < 0 || rawAvailFrc < 0;
 
-      if (parsed.negativePkg) {
-        negativePkgCount += 1;
+      if (negativeOnHand || negativeAvail) {
+        negativeCount += 1;
       }
 
       const row = {
         ...parsed,
+        availPkg: rawAvailPkg,
+        availFrc: rawAvailFrc,
         isMatched,
         existingMatches,
         safePkg,
         safeFrc,
+        safeAvailPkg,
+        safeAvailFrc,
+        negativeOnHand,
+        negativeAvail,
       };
       rows.push(row);
       if (isMatched) {
@@ -100,7 +117,7 @@ export default function ItemTab({
       totalCount: rows.length,
       matchedCount: matchedRows.length,
       newCount: newRows.length,
-      negativePkgCount,
+      negativeCount,
     };
   }, [montokPreview, items]);
 
@@ -191,6 +208,8 @@ export default function ItemTab({
           name: existing.name,
           sys_pkg: row.safePkg,
           sys_frc: row.safeFrc,
+          avail_pkg: row.safeAvailPkg,
+          avail_frc: row.safeAvailFrc,
         });
       }
     }
@@ -201,6 +220,8 @@ export default function ItemTab({
           name: row.name,
           sys_pkg: row.safePkg,
           sys_frc: row.safeFrc,
+          avail_pkg: row.safeAvailPkg,
+          avail_frc: row.safeAvailFrc,
         }))
       : [];
 
@@ -252,13 +273,25 @@ export default function ItemTab({
 
     const pkgParsed = parseNonNegInt(sysPkg, 0);
     if (!pkgParsed.ok) {
-      setFormError(`Stok komputer PKG: ${pkgParsed.error}`);
+      setFormError(`Stok OnHand/Komputer PKG: ${pkgParsed.error}`);
       return;
     }
 
     const frcParsed = parseNonNegInt(sysFrc, 0);
     if (!frcParsed.ok) {
-      setFormError(`Stok komputer FRC: ${frcParsed.error}`);
+      setFormError(`Stok OnHand/Komputer FRC: ${frcParsed.error}`);
+      return;
+    }
+
+    const availPkgParsed = parseNonNegInt(availPkg, 0);
+    if (!availPkgParsed.ok) {
+      setFormError(`Stok Available PKG: ${availPkgParsed.error}`);
+      return;
+    }
+
+    const availFrcParsed = parseNonNegInt(availFrc, 0);
+    if (!availFrcParsed.ok) {
+      setFormError(`Stok Available FRC: ${availFrcParsed.error}`);
       return;
     }
 
@@ -268,6 +301,8 @@ export default function ItemTab({
       name: cleanName,
       sys_pkg: pkgParsed.value,
       sys_frc: frcParsed.value,
+      avail_pkg: availPkgParsed.value,
+      avail_frc: availFrcParsed.value,
     });
     setSavingNew(false);
 
@@ -280,6 +315,8 @@ export default function ItemTab({
     setName('');
     setSysPkg('');
     setSysFrc('');
+    setAvailPkg('');
+    setAvailFrc('');
     setFormSuccess(`Item "${cleanName}" berhasil ditambah.`);
   }
 
@@ -291,6 +328,8 @@ export default function ItemTab({
     setEditingId(item.id);
     setEditPkg(String(item.sys_pkg ?? 0));
     setEditFrc(String(item.sys_frc ?? 0));
+    setEditAvailPkg(String(item.avail_pkg ?? 0));
+    setEditAvailFrc(String(item.avail_frc ?? 0));
   }
 
   function cancelEdit() {
@@ -302,12 +341,22 @@ export default function ItemTab({
     setEditError('');
     const pkgParsed = parseNonNegInt(editPkg, 0);
     if (!pkgParsed.ok) {
-      setEditError(`PKG: ${pkgParsed.error}`);
+      setEditError(`OnHand/Komputer PKG: ${pkgParsed.error}`);
       return;
     }
     const frcParsed = parseNonNegInt(editFrc, 0);
     if (!frcParsed.ok) {
-      setEditError(`FRC: ${frcParsed.error}`);
+      setEditError(`OnHand/Komputer FRC: ${frcParsed.error}`);
+      return;
+    }
+    const availPkgParsed = parseNonNegInt(editAvailPkg, 0);
+    if (!availPkgParsed.ok) {
+      setEditError(`Available PKG: ${availPkgParsed.error}`);
+      return;
+    }
+    const availFrcParsed = parseNonNegInt(editAvailFrc, 0);
+    if (!availFrcParsed.ok) {
+      setEditError(`Available FRC: ${availFrcParsed.error}`);
       return;
     }
 
@@ -315,6 +364,8 @@ export default function ItemTab({
     const result = await onUpdateItemStock(itemId, {
       sys_pkg: pkgParsed.value,
       sys_frc: frcParsed.value,
+      avail_pkg: availPkgParsed.value,
+      avail_frc: availFrcParsed.value,
     });
     setSavingEdit(false);
 
@@ -388,8 +439,8 @@ export default function ItemTab({
           <h2 className="section-title">Import MONTOK</h2>
           <p className="muted-text">
             Pilih file PDF laporan MONITORING STOCK (MONTOK) buat update stok
-            komputer secara otomatis. Kamu bakal lihat pratinjau dulu sebelum
-            data berubah.
+            OnHand/Komputer dan Available secara otomatis. Kamu bakal lihat
+            pratinjau dulu sebelum data berubah.
           </p>
         </div>
 
@@ -488,6 +539,9 @@ export default function ItemTab({
               <p className="inline-panel-title">
                 Pratinjau: {montokPreview.fileName}
               </p>
+              <p className="muted-text small-note">
+                Stok OnHand/Komputer dan Available ikut diupdate dari MONTOK.
+              </p>
 
               <div className="montok-stats-grid">
                 <div className="montok-stat-box">
@@ -509,18 +563,19 @@ export default function ItemTab({
                   </strong>
                 </div>
                 <div className="montok-stat-box">
-                  <span className="montok-stat-label">PKG negatif (jadi 0)</span>
+                  <span className="montok-stat-label">Negatif (jadi 0)</span>
                   <strong className="montok-stat-val num">
-                    {previewAnalysis.negativePkgCount}
+                    {previewAnalysis.negativeCount}
                   </strong>
                 </div>
               </div>
 
-              {previewAnalysis.negativePkgCount > 0 && (
+              {previewAnalysis.negativeCount > 0 && (
                 <div className="alert alert-warn" role="note">
-                  Ada <strong>{previewAnalysis.negativePkgCount}</strong> item
-                  dengan OnHand PKG negatif di PDF. Saat disimpan, PKG negatif
-                  otomatis diubah jadi <strong>0</strong>.
+                  Ada <strong>{previewAnalysis.negativeCount}</strong> item
+                  dengan stok OnHand atau Available negatif di PDF. Saat
+                  disimpan, nilai negatif otomatis diubah jadi{' '}
+                  <strong>0</strong>.
                 </div>
               )}
             </div>
@@ -541,17 +596,32 @@ export default function ItemTab({
                       {row.isMatched ? 'Cocok' : 'Baru'}
                     </span>
                   </div>
-                  <div className="montok-preview-stock num">
-                    OnHand:{' '}
-                    <strong>
-                      {row.onhandPkg} PKG / {row.onhandFrc} FRC
-                    </strong>
-                    {row.negativePkg && (
-                      <span className="montok-neg-note">
-                        {' '}
-                        (disimpan 0 PKG / {row.safeFrc} FRC)
-                      </span>
-                    )}
+                  <div className="montok-preview-stocks num">
+                    <div className="montok-preview-stock">
+                      OnHand:{' '}
+                      <strong>
+                        {row.onhandPkg} PKG / {row.onhandFrc} FRC
+                      </strong>
+                      {row.negativeOnHand && (
+                        <span className="montok-neg-note">
+                          {' '}
+                          (disimpan {row.safePkg} PKG / {row.safeFrc} FRC)
+                        </span>
+                      )}
+                    </div>
+                    <div className="montok-preview-stock">
+                      Available:{' '}
+                      <strong>
+                        {row.availPkg} PKG / {row.availFrc} FRC
+                      </strong>
+                      {row.negativeAvail && (
+                        <span className="montok-neg-note">
+                          {' '}
+                          (disimpan {row.safeAvailPkg} PKG / {row.safeAvailFrc}{' '}
+                          FRC)
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -625,7 +695,8 @@ export default function ItemTab({
       <section className="card">
         <h2 className="section-title">Tambah Item Baru</h2>
         <p className="muted-text">
-          Masukkan daftar barang beserta stok komputer sekarang (satuan PKG dan FRC).
+          Masukkan daftar barang beserta stok OnHand/Komputer dan Available
+          sekarang (satuan PKG dan FRC).
         </p>
 
         {formError && (
@@ -667,7 +738,7 @@ export default function ItemTab({
 
           <div className="grid-2">
             <div className="field">
-              <label htmlFor="item-sys-pkg">Komputer PKG</label>
+              <label htmlFor="item-sys-pkg">OnHand/Komp. PKG</label>
               <input
                 id="item-sys-pkg"
                 type="number"
@@ -682,7 +753,7 @@ export default function ItemTab({
             </div>
 
             <div className="field">
-              <label htmlFor="item-sys-frc">Komputer FRC</label>
+              <label htmlFor="item-sys-frc">OnHand/Komp. FRC</label>
               <input
                 id="item-sys-frc"
                 type="number"
@@ -692,6 +763,38 @@ export default function ItemTab({
                 placeholder="0"
                 value={sysFrc}
                 onChange={(e) => setSysFrc(e.target.value)}
+                disabled={savingNew}
+              />
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="item-avail-pkg">Available PKG (opsional)</label>
+              <input
+                id="item-avail-pkg"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                placeholder="0"
+                value={availPkg}
+                onChange={(e) => setAvailPkg(e.target.value)}
+                disabled={savingNew}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="item-avail-frc">Available FRC (opsional)</label>
+              <input
+                id="item-avail-frc"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                placeholder="0"
+                value={availFrc}
+                onChange={(e) => setAvailFrc(e.target.value)}
                 disabled={savingNew}
               />
             </div>
@@ -757,6 +860,12 @@ export default function ItemTab({
               const isDeleting = deletingId === item.id;
               const isConfirmingUnlink = confirmUnlinkId === item.id;
               const isUnlinking = unlinkingId === item.id;
+              const itemOut = getItemOut(
+                item.sys_pkg,
+                item.sys_frc,
+                item.avail_pkg,
+                item.avail_frc
+              );
 
               return (
                 <article key={item.id} className="card item-card">
@@ -776,19 +885,42 @@ export default function ItemTab({
                         </div>
                       )}
                     </div>
-                    <div className="stock-pill-group">
-                      <span className="stock-pill">
-                        Komputer:{' '}
-                        <strong>
-                          {item.sys_pkg} PKG / {item.sys_frc} FRC
-                        </strong>
+                  </div>
+
+                  <div className="stock-summary-box">
+                    <div className="stock-summary-row">
+                      <span className="stock-summary-label">
+                        OnHand/Komputer
                       </span>
+                      <strong className="stock-summary-val num">
+                        {formatPkgFrc(item.sys_pkg, item.sys_frc)}
+                      </strong>
+                    </div>
+                    <div className="stock-summary-row">
+                      <span className="stock-summary-label">Available</span>
+                      <strong className="stock-summary-val num">
+                        {formatPkgFrc(item.avail_pkg, item.avail_frc)}
+                      </strong>
+                    </div>
+                    <div className="stock-summary-row stock-summary-row-out">
+                      <span className="stock-summary-label">Item Keluar</span>
+                      <strong
+                        className={`stock-summary-val num ${
+                          itemOut.isNegative
+                            ? 'stock-out-neg'
+                            : itemOut.hasOutgoing
+                              ? 'stock-out-pos'
+                              : 'stock-out-zero'
+                        }`}
+                      >
+                        {formatPkgFrc(itemOut.pkg, itemOut.frc)}
+                      </strong>
                     </div>
                   </div>
 
                   {isEditing ? (
                     <div className="inline-panel stack-sm">
-                      <p className="inline-panel-title">Edit Stok Komputer</p>
+                      <p className="inline-panel-title">Edit Stok Item</p>
                       {editError && (
                         <div className="alert alert-error" role="alert">
                           {editError}
@@ -796,28 +928,68 @@ export default function ItemTab({
                       )}
                       <div className="grid-2">
                         <div className="field">
-                          <label htmlFor={`edit-pkg-${item.id}`}>PKG</label>
+                          <label htmlFor={`edit-pkg-${item.id}`}>
+                            OnHand/Komp. PKG
+                          </label>
                           <input
                             id={`edit-pkg-${item.id}`}
                             type="number"
                             inputMode="numeric"
                             min="0"
                             step="1"
+                            placeholder="0"
                             value={editPkg}
                             onChange={(e) => setEditPkg(e.target.value)}
                             disabled={savingEdit}
                           />
                         </div>
                         <div className="field">
-                          <label htmlFor={`edit-frc-${item.id}`}>FRC</label>
+                          <label htmlFor={`edit-frc-${item.id}`}>
+                            OnHand/Komp. FRC
+                          </label>
                           <input
                             id={`edit-frc-${item.id}`}
                             type="number"
                             inputMode="numeric"
                             min="0"
                             step="1"
+                            placeholder="0"
                             value={editFrc}
                             onChange={(e) => setEditFrc(e.target.value)}
+                            disabled={savingEdit}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid-2">
+                        <div className="field">
+                          <label htmlFor={`edit-avail-pkg-${item.id}`}>
+                            Available PKG (opsional)
+                          </label>
+                          <input
+                            id={`edit-avail-pkg-${item.id}`}
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            step="1"
+                            placeholder="0"
+                            value={editAvailPkg}
+                            onChange={(e) => setEditAvailPkg(e.target.value)}
+                            disabled={savingEdit}
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`edit-avail-frc-${item.id}`}>
+                            Available FRC (opsional)
+                          </label>
+                          <input
+                            id={`edit-avail-frc-${item.id}`}
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            step="1"
+                            placeholder="0"
+                            value={editAvailFrc}
+                            onChange={(e) => setEditAvailFrc(e.target.value)}
                             disabled={savingEdit}
                           />
                         </div>

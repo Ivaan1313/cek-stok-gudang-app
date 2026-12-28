@@ -11,7 +11,8 @@ import ItemTab from './components/ItemTab';
 import TurunBarangTab from './components/TurunBarangTab';
 import RiwayatTab from './components/RiwayatTab';
 
-const ITEMS_SELECT = 'id, code, name, barcode, sys_pkg, sys_frc, created_at';
+const ITEMS_SELECT =
+  'id, code, name, barcode, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
 
 const TABS = [
   { id: 'hari_ini', label: 'Hari Ini' },
@@ -170,13 +171,20 @@ export default function App() {
   }
 
   async function handleAddItem(payload) {
+    const safeSysPkg = Math.max(0, Math.trunc(Number(payload.sys_pkg) || 0));
+    const safeSysFrc = Math.max(0, Math.trunc(Number(payload.sys_frc) || 0));
+    const safeAvailPkg = Math.max(0, Math.trunc(Number(payload.avail_pkg) || 0));
+    const safeAvailFrc = Math.max(0, Math.trunc(Number(payload.avail_frc) || 0));
+
     const { data, error } = await supabase
       .from('items')
       .insert({
         code: payload.code,
         name: payload.name,
-        sys_pkg: payload.sys_pkg,
-        sys_frc: payload.sys_frc,
+        sys_pkg: safeSysPkg,
+        sys_frc: safeSysFrc,
+        avail_pkg: safeAvailPkg,
+        avail_frc: safeAvailFrc,
       })
       .select(ITEMS_SELECT)
       .single();
@@ -190,18 +198,25 @@ export default function App() {
   }
 
   async function handleUpdateItemStock(itemId, updates) {
+    const safeSysPkg = Math.max(0, Math.trunc(Number(updates.sys_pkg) || 0));
+    const safeSysFrc = Math.max(0, Math.trunc(Number(updates.sys_frc) || 0));
+    const safeAvailPkg = Math.max(0, Math.trunc(Number(updates.avail_pkg) || 0));
+    const safeAvailFrc = Math.max(0, Math.trunc(Number(updates.avail_frc) || 0));
+
     const { data, error } = await supabase
       .from('items')
       .update({
-        sys_pkg: updates.sys_pkg,
-        sys_frc: updates.sys_frc,
+        sys_pkg: safeSysPkg,
+        sys_frc: safeSysFrc,
+        avail_pkg: safeAvailPkg,
+        avail_frc: safeAvailFrc,
       })
       .eq('id', itemId)
       .select(ITEMS_SELECT)
       .single();
 
     if (error) {
-      return { error: formatErrorID('ubah stok komputer', error) };
+      return { error: formatErrorID('ubah stok item', error) };
     }
 
     setItems((prev) => prev.map((it) => (it.id === itemId ? data : it)));
@@ -291,7 +306,7 @@ export default function App() {
     let insertedCount = 0;
     let insertFailedCount = 0;
 
-    // Update stok komputer per item yang kodenya cocok
+    // Update stok OnHand & Available per item yang kodenya cocok
     const UPDATE_CONCURRENCY = 10;
     for (let i = 0; i < updates.length; i += UPDATE_CONCURRENCY) {
       const slice = updates.slice(i, i + UPDATE_CONCURRENCY);
@@ -299,12 +314,22 @@ export default function App() {
         slice.map(async (entry) => {
           const safePkg = Math.max(0, Math.trunc(Number(entry.sys_pkg) || 0));
           const safeFrc = Math.max(0, Math.trunc(Number(entry.sys_frc) || 0));
+          const safeAvailPkg = Math.max(
+            0,
+            Math.trunc(Number(entry.avail_pkg) || 0)
+          );
+          const safeAvailFrc = Math.max(
+            0,
+            Math.trunc(Number(entry.avail_frc) || 0)
+          );
           try {
             const { data, error } = await supabase
               .from('items')
               .update({
                 sys_pkg: safePkg,
                 sys_frc: safeFrc,
+                avail_pkg: safeAvailPkg,
+                avail_frc: safeAvailFrc,
               })
               .eq('id', entry.id)
               .select(ITEMS_SELECT)
@@ -342,6 +367,8 @@ export default function App() {
         name: entry.name,
         sys_pkg: Math.max(0, Math.trunc(Number(entry.sys_pkg) || 0)),
         sys_frc: Math.max(0, Math.trunc(Number(entry.sys_frc) || 0)),
+        avail_pkg: Math.max(0, Math.trunc(Number(entry.avail_pkg) || 0)),
+        avail_frc: Math.max(0, Math.trunc(Number(entry.avail_frc) || 0)),
       }));
 
       try {

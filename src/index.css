@@ -659,6 +659,64 @@ code {
   font-size: 14px;
 }
 
+.stock-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 13.5px;
+}
+
+.stock-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stock-summary-row-out {
+  border-top: 1px dashed var(--border);
+  padding-top: 5px;
+  margin-top: 1px;
+}
+
+.stock-summary-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.stock-summary-val {
+  color: var(--text);
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stock-out-pos {
+  color: var(--lebih-text);
+}
+
+.stock-out-neg {
+  color: var(--warn-text);
+}
+
+.stock-out-zero {
+  color: var(--text-muted);
+}
+
+.scan-banner-stock {
+  margin-top: 3px;
+  font-size: 13px;
+}
+
+.scan-banner-unit {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
 /* Badges */
 .badge-group {
   display: flex;
@@ -976,6 +1034,12 @@ code {
   font-weight: 700;
   color: var(--text);
   word-break: break-word;
+}
+
+.montok-preview-stocks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .montok-preview-stock {

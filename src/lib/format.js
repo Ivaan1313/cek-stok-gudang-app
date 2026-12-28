@@ -103,6 +103,42 @@ export function getCheckStatus(physPkg, physFrc, sysPkg, sysFrc) {
   };
 }
 
+/**
+ * Hitung Item Keluar = OnHand - Available per komponen PKG dan FRC apa adanya.
+ * Tidak melakukan konversi/pinjam PKG (boleh negatif).
+ */
+export function getItemOut(sysPkg, sysFrc, availPkg, availFrc) {
+  const onhandPkg = Number(sysPkg) || 0;
+  const onhandFrc = Number(sysFrc) || 0;
+  const availablePkg = Number(availPkg) || 0;
+  const availableFrc = Number(availFrc) || 0;
+
+  const rawPkg = onhandPkg - availablePkg;
+  const rawFrc = onhandFrc - availableFrc;
+  const pkg = Object.is(rawPkg, -0) ? 0 : rawPkg;
+  const frc = Object.is(rawFrc, -0) ? 0 : rawFrc;
+
+  return {
+    pkg,
+    frc,
+    hasOutgoing: pkg !== 0 || frc !== 0,
+    isNegative: pkg < 0 || frc < 0,
+  };
+}
+
+/**
+ * Format ringkas pasangan PKG dan FRC.
+ * compact = false -> "12 PKG / 5 FRC"
+ * compact = true  -> "12/5"
+ */
+export function formatPkgFrc(pkg, frc, compact = false) {
+  const pRaw = Number(pkg) || 0;
+  const fRaw = Number(frc) || 0;
+  const p = Object.is(pRaw, -0) ? 0 : pRaw;
+  const f = Object.is(fRaw, -0) ? 0 : fRaw;
+  return compact ? `${p}/${f}` : `${p} PKG / ${f} FRC`;
+}
+
 export function parseNonNegInt(rawValue, defaultValue = 0) {
   const trimmed = String(rawValue ?? '').trim();
   if (trimmed === '') {

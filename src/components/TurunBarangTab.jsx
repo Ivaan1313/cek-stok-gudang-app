@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { formatDateID, parseNonNegInt } from '../lib/format';
+import {
+  formatDateID,
+  formatPkgFrc,
+  getItemOut,
+  parseNonNegInt,
+} from '../lib/format';
 import BarcodeScanner from './BarcodeScanner';
 
 export default function TurunBarangTab({
@@ -75,6 +80,8 @@ export default function TurunBarangTab({
       code: item.code,
       sysPkg: item.sys_pkg,
       sysFrc: item.sys_frc,
+      availPkg: item.avail_pkg ?? 0,
+      availFrc: item.avail_frc ?? 0,
       scannedValue,
       newlyLinked: Boolean(newlyLinked),
     });
@@ -168,30 +175,53 @@ export default function TurunBarangTab({
           disabled={saving || (loading && items.length === 0)}
         />
 
-        {scanFeedback && (
-          <div className="alert alert-success alert-dismissible" role="status">
-            <div>
-              <strong>
-                {scanFeedback.newlyLinked
-                  ? 'Barcode ditautkan & dipilih:'
-                  : 'Item dari scan terpilih:'}
-              </strong>{' '}
-              {scanFeedback.name}
-              {scanFeedback.code ? ` (${scanFeedback.code})` : ''} · Stok
-              komputer{' '}
-              <strong className="num">
-                {scanFeedback.sysPkg} PKG / {scanFeedback.sysFrc} FRC
-              </strong>
+        {scanFeedback && (() => {
+          const scanOut = getItemOut(
+            scanFeedback.sysPkg,
+            scanFeedback.sysFrc,
+            scanFeedback.availPkg,
+            scanFeedback.availFrc
+          );
+          return (
+            <div className="alert alert-success alert-dismissible" role="status">
+              <div>
+                <div>
+                  <strong>
+                    {scanFeedback.newlyLinked
+                      ? 'Barcode ditautkan & dipilih:'
+                      : 'Item dari scan terpilih:'}
+                  </strong>{' '}
+                  {scanFeedback.name}
+                  {scanFeedback.code ? ` (${scanFeedback.code})` : ''}
+                </div>
+                <div className="scan-banner-stock num">
+                  OnHand/Komp:{' '}
+                  <strong>
+                    {formatPkgFrc(scanFeedback.sysPkg, scanFeedback.sysFrc, true)}
+                  </strong>
+                  {' · '}Avail:{' '}
+                  <strong>
+                    {formatPkgFrc(
+                      scanFeedback.availPkg,
+                      scanFeedback.availFrc,
+                      true
+                    )}
+                  </strong>
+                  {' · '}Keluar:{' '}
+                  <strong>{formatPkgFrc(scanOut.pkg, scanOut.frc, true)}</strong>{' '}
+                  <span className="scan-banner-unit">(PKG/FRC)</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-inline-close"
+                onClick={() => setScanFeedback(null)}
+              >
+                Tutup
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn-inline-close"
-              onClick={() => setScanFeedback(null)}
-            >
-              Tutup
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
         {formError && (
           <div className="alert alert-error" role="alert">

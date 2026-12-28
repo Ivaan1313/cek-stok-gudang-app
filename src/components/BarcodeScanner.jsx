@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { matchScannedBarcode } from '../lib/barcodeMatch';
+import { formatPkgFrc, getItemOut } from '../lib/format';
 
 function BarcodeIcon() {
   return (
@@ -713,6 +714,12 @@ export default function BarcodeScanner({
                       ) : (
                         filteredLinkItems.map((it) => {
                           const isSelected = it.id === selectedItemId;
+                          const itemOut = getItemOut(
+                            it.sys_pkg,
+                            it.sys_frc,
+                            it.avail_pkg,
+                            it.avail_frc
+                          );
                           return (
                             <button
                               key={it.id}
@@ -744,7 +751,17 @@ export default function BarcodeScanner({
                                   <span className="code-pill">{it.code}</span>
                                 )}
                                 <span className="muted-text small-note num">
-                                  Komputer: {it.sys_pkg} PKG / {it.sys_frc} FRC
+                                  OnHand:{' '}
+                                  {formatPkgFrc(it.sys_pkg, it.sys_frc, true)} ·
+                                  Avail:{' '}
+                                  {formatPkgFrc(
+                                    it.avail_pkg,
+                                    it.avail_frc,
+                                    true
+                                  )}{' '}
+                                  · Keluar:{' '}
+                                  {formatPkgFrc(itemOut.pkg, itemOut.frc, true)}{' '}
+                                  (PKG/FRC)
                                 </span>
                               </div>
                               {it.barcode && (
