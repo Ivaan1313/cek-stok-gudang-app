@@ -1107,7 +1107,10 @@ export default function App() {
         {activeTab === 'riwayat' && (
           <RiwayatTab
             checks={checks}
+            items={items}
             itemsById={itemsById}
+            turunBarang={turunBarang}
+            today={today}
             loading={dataLoading}
           />
         )}

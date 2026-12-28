@@ -5,14 +5,23 @@ import CollapsibleSection, {
   ChevronIcon,
   SmoothCollapse,
 } from './CollapsibleSection';
+import LaporanSection from './LaporanSection';
 
 const COLLAPSE_STORAGE_KEY = 'cek-stok:collapse:riwayat';
 
-export default function RiwayatTab({ checks, itemsById, loading }) {
+export default function RiwayatTab({
+  checks,
+  items = [],
+  itemsById,
+  turunBarang = [],
+  today,
+  loading,
+}) {
   const [filter, setFilter] = useState('all'); // 'all' | 'diff' | 'pas'
   const [openCheckId, setOpenCheckId] = useState(null);
 
   const collapse = useSessionCollapseMap(COLLAPSE_STORAGE_KEY);
+  const isLaporanOpen = collapse.getOpen('__laporan__', false);
 
   const filterCounts = useMemo(() => {
     let diff = 0;
@@ -105,6 +114,16 @@ export default function RiwayatTab({ checks, itemsById, loading }) {
           </div>
         </div>
       )}
+
+      {/* Bagian lipat Laporan (tertutup default agar tidak menambah scroll) */}
+      <LaporanSection
+        checks={checks}
+        items={items}
+        turunBarang={turunBarang}
+        today={today}
+        open={isLaporanOpen}
+        onToggle={() => collapse.toggle('__laporan__', isLaporanOpen)}
+      />
 
       {loading && checks.length === 0 ? (
         <div className="card empty-state">
