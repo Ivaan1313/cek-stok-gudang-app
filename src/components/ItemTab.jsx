@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { parseNonNegInt } from '../lib/format';
+
+const PREVIEW_LIMIT = 15;
 
 export default function ItemTab({
   items,
@@ -7,7 +9,18 @@ export default function ItemTab({
   onAddItem,
   onUpdateItemStock,
   onDeleteItem,
+  onImportMontok,
 }) {
+  // State Import MONTOK PDF
+  const pdfInputRef = useRef(null);
+  const [parsingPdf, setParsingPdf] = useState(false);
+  const [importingMontok, setImportingMontok] = useState(false);
+  const [montokError, setMontokError] = useState('');
+  const [montokResult, setMontokResult] = useState(null);
+  const [montokPreview, setMontokPreview] = useState(null);
+  const [includeNewItems, setIncludeNewItems] = useState(false);
+  const [showAllPreview, setShowAllPreview] = useState(false);
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [sysPkg, setSysPkg] = useState('');
@@ -29,6 +42,190 @@ export default function ItemTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [itemActionError, setItemActionError] = useState('');
+
+  // Hitung pratinjau MONTOK terhadap daftar item saat ini
+  const previewAnalysis = useMemo(() => {
+    if (!montokPreview) return null;
+
+    const existingByCode = new Map();
+    for (const item of items) {
+      if (!item.code) continue;
+      const list = existingByCode.get(item.code);
+      if (list) {
+        list.push(item);
+      } else {
+        existingByCode.set(item.code, [item]);
+      }
+    }
+
+    const rows = [];
+    const matchedRows = [];
+    const newRows = [];
+    let negativePkgCount = 0;
+
+    for (const parsed of montokPreview.items) {
+      const existingMatches = existingByCode.get(parsed.code) || [];
+      const isMatched = existingMatches.length > 0;
+      const safePkg = Math.max(0, parsed.onhandPkg);
+      const safeFrc = Math.max(0, parsed.onhandFrc);
+
+      if (parsed.negativePkg) {
+        negativePkgCount += 1;
+      }
+
+      const row = {
+        ...parsed,
+        isMatched,
+        existingMatches,
+        safePkg,
+        safeFrc,
+      };
+      rows.push(row);
+      if (isMatched) {
+        matchedRows.push(row);
+      } else {
+        newRows.push(row);
+      }
+    }
+
+    return {
+      rows,
+      matchedRows,
+      newRows,
+      totalCount: rows.length,
+      matchedCount: matchedRows.length,
+      newCount: newRows.length,
+      negativePkgCount,
+    };
+  }, [montokPreview, items]);
+
+  function handlePickPdfClick() {
+    if (parsingPdf || importingMontok) return;
+    pdfInputRef.current?.click();
+  }
+
+  async function handlePdfFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setMontokError('');
+    setMontokResult(null);
+
+    const lowerName = (file.name || '').toLowerCase();
+    const isPdfType = file.type === 'application/pdf';
+    const isPdfName = lowerName.endsWith('.pdf');
+
+    if (!isPdfType && !isPdfName) {
+      setMontokPreview(null);
+      setMontokError(
+        'File yang dipilih bukan PDF. Pilih file laporan MONTOK berformat .pdf ya.'
+      );
+      return;
+    }
+
+    setParsingPdf(true);
+    try {
+      const { parseMontokPdfFile } = await import('../lib/montokPdf');
+      const { items: parsedItems } = await parseMontokPdfFile(file);
+
+      if (!parsedItems || parsedItems.length === 0) {
+        setMontokPreview(null);
+        setMontokError(
+          'Nggak ada baris item MONTOK yang terbaca dari file ini. Pastikan PDF yang dipilih benar-benar laporan MONITORING STOCK.'
+        );
+        return;
+      }
+
+      setMontokPreview({
+        fileName: file.name,
+        items: parsedItems,
+      });
+      setIncludeNewItems(false);
+      setShowAllPreview(false);
+    } catch (err) {
+      setMontokPreview(null);
+      if (err?.name === 'PasswordException') {
+        setMontokError(
+          'File PDF dikunci password, jadi nggak bisa dibaca. Buka kuncinya dulu lalu coba lagi ya.'
+        );
+      } else {
+        setMontokError(
+          'File PDF nggak bisa dibaca. Pastikan filenya valid dan nggak rusak.'
+        );
+      }
+    } finally {
+      setParsingPdf(false);
+    }
+  }
+
+  function handleCancelMontok() {
+    if (importingMontok) return;
+    setMontokPreview(null);
+    setMontokError('');
+    setIncludeNewItems(false);
+    setShowAllPreview(false);
+  }
+
+  async function handleConfirmMontokImport() {
+    if (!previewAnalysis || !onImportMontok || importingMontok) return;
+
+    const updates = [];
+    for (const row of previewAnalysis.matchedRows) {
+      for (const existing of row.existingMatches) {
+        updates.push({
+          id: existing.id,
+          code: row.code,
+          name: existing.name,
+          sys_pkg: row.safePkg,
+          sys_frc: row.safeFrc,
+        });
+      }
+    }
+
+    const inserts = includeNewItems
+      ? previewAnalysis.newRows.map((row) => ({
+          code: row.code,
+          name: row.name,
+          sys_pkg: row.safePkg,
+          sys_frc: row.safeFrc,
+        }))
+      : [];
+
+    if (updates.length === 0 && inserts.length === 0) {
+      setMontokError(
+        'Belum ada item yang akan diubah. Centang "Tambahkan item baru juga" kalau mau memasukkan item baru.'
+      );
+      return;
+    }
+
+    setMontokError('');
+    setMontokResult(null);
+    setImportingMontok(true);
+
+    try {
+      const res = await onImportMontok({ updates, inserts });
+      setMontokResult(res);
+
+      const hasSuccess = res.updatedCount > 0 || res.insertedCount > 0;
+      const hasFailure =
+        res.updateFailedCount > 0 ||
+        res.insertFailedCount > 0 ||
+        (res.errors && res.errors.length > 0);
+
+      if (!hasFailure || hasSuccess) {
+        setMontokPreview(null);
+        setIncludeNewItems(false);
+        setShowAllPreview(false);
+      }
+    } catch (err) {
+      setMontokError(
+        `Gagal menjalankan import MONTOK: ${err?.message || 'terjadi kesalahan'}`
+      );
+    } finally {
+      setImportingMontok(false);
+    }
+  }
 
   async function handleAddSubmit(e) {
     e.preventDefault();
@@ -139,8 +336,263 @@ export default function ItemTab({
       )
     : items;
 
+  const canConfirmMontok =
+    Boolean(previewAnalysis) &&
+    !parsingPdf &&
+    !importingMontok &&
+    (previewAnalysis.matchedCount > 0 ||
+      (includeNewItems && previewAnalysis.newCount > 0));
+
+  const visiblePreviewRows = previewAnalysis
+    ? showAllPreview
+      ? previewAnalysis.rows
+      : previewAnalysis.rows.slice(0, PREVIEW_LIMIT)
+    : [];
+  const hiddenPreviewCount = previewAnalysis
+    ? Math.max(0, previewAnalysis.rows.length - visiblePreviewRows.length)
+    : 0;
+
   return (
     <div className="stack-lg">
+      <section className="card stack-md">
+        <div>
+          <h2 className="section-title">Import MONTOK</h2>
+          <p className="muted-text">
+            Pilih file PDF laporan MONITORING STOCK (MONTOK) buat update stok
+            komputer secara otomatis. Kamu bakal lihat pratinjau dulu sebelum
+            data berubah.
+          </p>
+        </div>
+
+        <input
+          ref={pdfInputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          className="sr-only-input"
+          onChange={handlePdfFileChange}
+          disabled={parsingPdf || importingMontok}
+          aria-label="Pilih file PDF MONTOK"
+        />
+
+        <button
+          type="button"
+          className={`btn btn-block ${
+            previewAnalysis ? 'btn-secondary' : 'btn-primary'
+          }`}
+          onClick={handlePickPdfClick}
+          disabled={parsingPdf || importingMontok}
+        >
+          {parsingPdf
+            ? 'Lagi membaca PDF MONTOK...'
+            : previewAnalysis
+              ? 'Pilih File PDF Lain'
+              : 'Pilih File PDF MONTOK'}
+        </button>
+
+        {montokError && (
+          <div className="alert alert-error" role="alert">
+            {montokError}
+          </div>
+        )}
+
+        {montokResult && (() => {
+          const totalFailed =
+            montokResult.updateFailedCount + montokResult.insertFailedCount;
+          const hasErrors =
+            totalFailed > 0 ||
+            (montokResult.errors && montokResult.errors.length > 0);
+          const hasSuccess =
+            montokResult.updatedCount > 0 || montokResult.insertedCount > 0;
+          const alertClass = !hasErrors
+            ? 'alert-success'
+            : hasSuccess
+              ? 'alert-warn'
+              : 'alert-error';
+
+          return (
+            <div
+              className={`alert ${alertClass} stack-sm`}
+              role={hasErrors ? 'alert' : 'status'}
+            >
+              <div>
+                <strong>
+                  {!hasErrors
+                    ? 'Import MONTOK selesai!'
+                    : hasSuccess
+                      ? 'Import MONTOK selesai sebagian'
+                      : 'Import MONTOK gagal'}
+                </strong>
+                <div>
+                  Berhasil update: <strong>{montokResult.updatedCount}</strong>{' '}
+                  item
+                  {montokResult.updateFailedCount > 0 && (
+                    <> (gagal update: {montokResult.updateFailedCount})</>
+                  )}
+                  {' · '}
+                  Item baru ditambah:{' '}
+                  <strong>{montokResult.insertedCount}</strong>
+                  {montokResult.insertFailedCount > 0 && (
+                    <> (gagal tambah: {montokResult.insertFailedCount})</>
+                  )}
+                </div>
+              </div>
+
+              {montokResult.errors && montokResult.errors.length > 0 && (
+                <ul className="montok-error-list">
+                  {montokResult.errors.slice(0, 3).map((msg, idx) => (
+                    <li key={idx}>{msg}</li>
+                  ))}
+                  {montokResult.errors.length > 3 && (
+                    <li>
+                      ...dan {montokResult.errors.length - 3} error lainnya.
+                    </li>
+                  )}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
+
+        {previewAnalysis && (
+          <div className="inline-panel stack-md">
+            <div className="stack-sm">
+              <p className="inline-panel-title">
+                Pratinjau: {montokPreview.fileName}
+              </p>
+
+              <div className="montok-stats-grid">
+                <div className="montok-stat-box">
+                  <span className="montok-stat-label">Terbaca di PDF</span>
+                  <strong className="montok-stat-val num">
+                    {previewAnalysis.totalCount}
+                  </strong>
+                </div>
+                <div className="montok-stat-box">
+                  <span className="montok-stat-label">Kode cocok</span>
+                  <strong className="montok-stat-val num">
+                    {previewAnalysis.matchedCount}
+                  </strong>
+                </div>
+                <div className="montok-stat-box">
+                  <span className="montok-stat-label">Item baru</span>
+                  <strong className="montok-stat-val num">
+                    {previewAnalysis.newCount}
+                  </strong>
+                </div>
+                <div className="montok-stat-box">
+                  <span className="montok-stat-label">PKG negatif (jadi 0)</span>
+                  <strong className="montok-stat-val num">
+                    {previewAnalysis.negativePkgCount}
+                  </strong>
+                </div>
+              </div>
+
+              {previewAnalysis.negativePkgCount > 0 && (
+                <div className="alert alert-warn" role="note">
+                  Ada <strong>{previewAnalysis.negativePkgCount}</strong> item
+                  dengan OnHand PKG negatif di PDF. Saat disimpan, PKG negatif
+                  otomatis diubah jadi <strong>0</strong>.
+                </div>
+              )}
+            </div>
+
+            <div className="montok-preview-list">
+              {visiblePreviewRows.map((row) => (
+                <div key={row.code} className="montok-preview-row">
+                  <div className="montok-preview-head">
+                    <div className="montok-preview-ident">
+                      <span className="code-pill">{row.code}</span>
+                      <span className="montok-preview-name">{row.name}</span>
+                    </div>
+                    <span
+                      className={`badge ${
+                        row.isMatched ? 'badge-pas' : 'badge-lebih'
+                      }`}
+                    >
+                      {row.isMatched ? 'Cocok' : 'Baru'}
+                    </span>
+                  </div>
+                  <div className="montok-preview-stock num">
+                    OnHand:{' '}
+                    <strong>
+                      {row.onhandPkg} PKG / {row.onhandFrc} FRC
+                    </strong>
+                    {row.negativePkg && (
+                      <span className="montok-neg-note">
+                        {' '}
+                        (disimpan 0 PKG / {row.safeFrc} FRC)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {previewAnalysis.rows.length > PREVIEW_LIMIT && (
+              <div className="montok-more-row">
+                <span className="muted-text small-note">
+                  {hiddenPreviewCount > 0
+                    ? `Menampilkan ${visiblePreviewRows.length} dari ${previewAnalysis.totalCount} item (+${hiddenPreviewCount} item lainnya)`
+                    : `Menampilkan semua ${previewAnalysis.totalCount} item`}
+                </span>
+                <button
+                  type="button"
+                  className="btn-text-link"
+                  onClick={() => setShowAllPreview((v) => !v)}
+                  disabled={importingMontok}
+                >
+                  {hiddenPreviewCount > 0 ? 'Lihat semua' : 'Ringkas'}
+                </button>
+              </div>
+            )}
+
+            <label className="checkbox-row" htmlFor="montok-include-new">
+              <input
+                id="montok-include-new"
+                type="checkbox"
+                checked={includeNewItems}
+                onChange={(e) => setIncludeNewItems(e.target.checked)}
+                disabled={importingMontok || previewAnalysis.newCount === 0}
+              />
+              <span>
+                Tambahkan item baru juga ({previewAnalysis.newCount} item)
+              </span>
+            </label>
+
+            {previewAnalysis.matchedCount === 0 &&
+              !includeNewItems &&
+              previewAnalysis.newCount > 0 && (
+                <div className="alert alert-info" role="note">
+                  Belum ada kode yang cocok dengan daftar item kamu sekarang.
+                  Centang <strong>Tambahkan item baru juga</strong> kalau mau
+                  langsung tambah item dari PDF ini.
+                </div>
+              )}
+
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                onClick={handleConfirmMontokImport}
+                disabled={!canConfirmMontok}
+              >
+                {importingMontok
+                  ? 'Lagi update stok...'
+                  : 'Update Stok dari MONTOK'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={handleCancelMontok}
+                disabled={importingMontok}
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
       <section className="card">
         <h2 className="section-title">Tambah Item Baru</h2>
         <p className="muted-text">

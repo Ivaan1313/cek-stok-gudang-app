@@ -218,6 +218,141 @@ export default function App() {
     return { ok: true };
   }
 
+  async function handleImportMontok({ updates = [], inserts = [] }) {
+    if (!supabase) {
+      return {
+        updatedCount: 0,
+        updateFailedCount: updates.length,
+        insertedCount: 0,
+        insertFailedCount: inserts.length,
+        errors: ['Koneksi Supabase belum siap.'],
+      };
+    }
+
+    const updatedMap = new Map();
+    const insertedRows = [];
+    const errors = [];
+    let updatedCount = 0;
+    let updateFailedCount = 0;
+    let insertedCount = 0;
+    let insertFailedCount = 0;
+
+    // Update stok komputer per item yang kodenya cocok
+    const UPDATE_CONCURRENCY = 10;
+    for (let i = 0; i < updates.length; i += UPDATE_CONCURRENCY) {
+      const slice = updates.slice(i, i + UPDATE_CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async (entry) => {
+          const safePkg = Math.max(0, Math.trunc(Number(entry.sys_pkg) || 0));
+          const safeFrc = Math.max(0, Math.trunc(Number(entry.sys_frc) || 0));
+          try {
+            const { data, error } = await supabase
+              .from('items')
+              .update({
+                sys_pkg: safePkg,
+                sys_frc: safeFrc,
+              })
+              .eq('id', entry.id)
+              .select('id, code, name, sys_pkg, sys_frc, created_at')
+              .single();
+
+            return { entry, data, error };
+          } catch (err) {
+            return { entry, data: null, error: err };
+          }
+        })
+      );
+
+      for (const { entry, data, error } of results) {
+        if (error) {
+          updateFailedCount += 1;
+          const label = entry.code ? `${entry.code} (${entry.name})` : entry.name;
+          errors.push(formatErrorID(`update ${label}`, error));
+        } else if (data) {
+          updatedCount += 1;
+          updatedMap.set(data.id, data);
+        } else {
+          updateFailedCount += 1;
+          const label = entry.code ? `${entry.code} (${entry.name})` : entry.name;
+          errors.push(`Gagal update ${label}: data tidak ditemukan.`);
+        }
+      }
+    }
+
+    // Insert batch untuk item baru
+    const INSERT_CHUNK_SIZE = 100;
+    for (let i = 0; i < inserts.length; i += INSERT_CHUNK_SIZE) {
+      const slice = inserts.slice(i, i + INSERT_CHUNK_SIZE);
+      const payload = slice.map((entry) => ({
+        code: entry.code || null,
+        name: entry.name,
+        sys_pkg: Math.max(0, Math.trunc(Number(entry.sys_pkg) || 0)),
+        sys_frc: Math.max(0, Math.trunc(Number(entry.sys_frc) || 0)),
+      }));
+
+      try {
+        const { data, error } = await supabase
+          .from('items')
+          .insert(payload)
+          .select('id, code, name, sys_pkg, sys_frc, created_at');
+
+        if (error) {
+          insertFailedCount += slice.length;
+          errors.push(formatErrorID(`tambah ${slice.length} item baru`, error));
+        } else if (Array.isArray(data)) {
+          insertedCount += data.length;
+          for (const row of data) {
+            insertedRows.push(row);
+          }
+          if (data.length < slice.length) {
+            const missing = slice.length - data.length;
+            insertFailedCount += missing;
+            errors.push(
+              `${missing} item baru tidak tersimpan atau tidak dikembalikan server.`
+            );
+          }
+        }
+      } catch (err) {
+        insertFailedCount += slice.length;
+        errors.push(formatErrorID(`tambah ${slice.length} item baru`, err));
+      }
+    }
+
+    // Update state lokal dari hasil berhasil
+    if (updatedMap.size > 0 || insertedRows.length > 0) {
+      setItems((prev) => {
+        const next = prev.map((it) => updatedMap.get(it.id) || it);
+        return [...insertedRows, ...next];
+      });
+    }
+
+    // Refresh daftar item dari server agar sinkron
+    if (updatedCount > 0 || insertedCount > 0) {
+      try {
+        const { data: freshItems, error: refreshError } = await supabase
+          .from('items')
+          .select('id, code, name, sys_pkg, sys_frc, created_at')
+          .order('created_at', { ascending: false });
+
+        if (refreshError) {
+          errors.push(formatErrorID('muat ulang daftar item', refreshError));
+        } else if (freshItems) {
+          setItems(freshItems);
+        }
+      } catch (err) {
+        errors.push(formatErrorID('muat ulang daftar item', err));
+      }
+    }
+
+    return {
+      updatedCount,
+      updateFailedCount,
+      insertedCount,
+      insertFailedCount,
+      errors,
+    };
+  }
+
   async function handleUpsertCheck(item, checkDate, physPkg, physFrc) {
     const { data, error } = await supabase
       .from('checks')
@@ -401,6 +536,7 @@ export default function App() {
             onAddItem={handleAddItem}
             onUpdateItemStock={handleUpdateItemStock}
             onDeleteItem={handleDeleteItem}
+            onImportMontok={handleImportMontok}
           />
         )}
 
