@@ -149,9 +149,16 @@ export default function ItemTab({
         setMontokError(
           'File PDF dikunci password, jadi nggak bisa dibaca. Buka kuncinya dulu lalu coba lagi ya.'
         );
-      } else {
+      } else if (err?.name === 'InvalidPDFException') {
         setMontokError(
-          'File PDF nggak bisa dibaca. Pastikan filenya valid dan nggak rusak.'
+          'File ini bukan PDF yang valid atau isinya rusak. Coba pilih file MONTOK aslinya lagi ya.'
+        );
+      } else {
+        // Tampilkan detail error aslinya biar penyebabnya jelas, bukan
+        // menyalahkan file-nya padahal yang gagal bisa jadi browsernya.
+        const detail = err?.message ? ` (${err.message})` : '';
+        setMontokError(
+          `Gagal membaca PDF di browser ini${detail}. Coba muat ulang halaman lalu pilih filenya lagi; kalau tetap gagal, kabari detail error ini.`
         );
       }
     } finally {
