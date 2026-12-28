@@ -10,6 +10,7 @@ export default function ItemTab({
   onUpdateItemStock,
   onDeleteItem,
   onImportMontok,
+  onLinkBarcode,
 }) {
   // State Import MONTOK PDF
   const pdfInputRef = useRef(null);
@@ -42,6 +43,10 @@ export default function ItemTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [itemActionError, setItemActionError] = useState('');
+
+  // State lepas barcode per item
+  const [confirmUnlinkId, setConfirmUnlinkId] = useState(null);
+  const [unlinkingId, setUnlinkingId] = useState(null);
 
   // Hitung pratinjau MONTOK terhadap daftar item saat ini
   const previewAnalysis = useMemo(() => {
@@ -280,6 +285,7 @@ export default function ItemTab({
 
   function startEdit(item) {
     setConfirmDeleteId(null);
+    setConfirmUnlinkId(null);
     setItemActionError('');
     setEditError('');
     setEditingId(item.id);
@@ -334,12 +340,28 @@ export default function ItemTab({
     setConfirmDeleteId(null);
   }
 
+  async function handleConfirmUnlinkBarcode(itemId) {
+    if (!onLinkBarcode) return;
+    setItemActionError('');
+    setUnlinkingId(itemId);
+    const result = await onLinkBarcode(itemId, null);
+    setUnlinkingId(null);
+
+    if (result?.error) {
+      setItemActionError(result.error);
+      return;
+    }
+
+    setConfirmUnlinkId(null);
+  }
+
   const query = search.trim().toLowerCase();
   const filteredItems = query
     ? items.filter(
         (item) =>
           item.name.toLowerCase().includes(query) ||
-          (item.code && item.code.toLowerCase().includes(query))
+          (item.code && item.code.toLowerCase().includes(query)) ||
+          (item.barcode && item.barcode.toLowerCase().includes(query))
       )
     : items;
 
@@ -694,7 +716,7 @@ export default function ItemTab({
           <div className="field">
             <input
               type="search"
-              placeholder="Cari nama atau kode item..."
+              placeholder="Cari nama, kode, atau barcode item..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Cari item"
@@ -733,14 +755,25 @@ export default function ItemTab({
               const isEditing = editingId === item.id;
               const isConfirmingDelete = confirmDeleteId === item.id;
               const isDeleting = deletingId === item.id;
+              const isConfirmingUnlink = confirmUnlinkId === item.id;
+              const isUnlinking = unlinkingId === item.id;
 
               return (
                 <article key={item.id} className="card item-card">
                   <div className="item-card-top">
                     <div className="item-identity">
                       <h3 className="item-name">{item.name}</h3>
-                      {item.code && (
-                        <span className="code-pill">{item.code}</span>
+                      {(item.code || item.barcode) && (
+                        <div className="item-meta-pills">
+                          {item.code && (
+                            <span className="code-pill">{item.code}</span>
+                          )}
+                          {item.barcode && (
+                            <span className="barcode-pill num">
+                              Barcode: {item.barcode}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                     <div className="stock-pill-group">
@@ -835,26 +868,72 @@ export default function ItemTab({
                         </button>
                       </div>
                     </div>
+                  ) : isConfirmingUnlink ? (
+                    <div className="inline-panel stack-sm">
+                      <p className="inline-panel-title">
+                        Lepas barcode <span className="num">{item.barcode}</span>{' '}
+                        dari &ldquo;{item.name}&rdquo;?
+                      </p>
+                      <p className="muted-text small-note">
+                        Nanti barcode ini bisa ditautkan ulang kapan saja lewat
+                        Scan Barcode.
+                      </p>
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => setConfirmUnlinkId(null)}
+                          disabled={isUnlinking}
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => handleConfirmUnlinkBarcode(item.id)}
+                          disabled={isUnlinking}
+                        >
+                          {isUnlinking ? 'Melepas...' : 'Ya, Lepas'}
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => startEdit(item)}
-                      >
-                        Edit Stok
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-outline"
-                        onClick={() => {
-                          setEditingId(null);
-                          setItemActionError('');
-                          setConfirmDeleteId(item.id);
-                        }}
-                      >
-                        Hapus
-                      </button>
+                    <div className="stack-sm">
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => startEdit(item)}
+                        >
+                          Edit Stok
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline"
+                          onClick={() => {
+                            setEditingId(null);
+                            setConfirmUnlinkId(null);
+                            setItemActionError('');
+                            setConfirmDeleteId(item.id);
+                          }}
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                      {item.barcode && onLinkBarcode && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-block btn-unlink-barcode"
+                          onClick={() => {
+                            setEditingId(null);
+                            setConfirmDeleteId(null);
+                            setItemActionError('');
+                            setConfirmUnlinkId(item.id);
+                          }}
+                        >
+                          Lepas Barcode
+                        </button>
+                      )}
                     </div>
                   )}
                 </article>

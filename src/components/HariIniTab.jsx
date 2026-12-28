@@ -1,12 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDateID,
   formatTodayLongID,
   getCheckStatus,
   parseNonNegInt,
 } from '../lib/format';
+import BarcodeScanner from './BarcodeScanner';
 
-function CheckItemCard({ item, todayCheck, priorInfo, onSave }) {
+function CheckItemCard({
+  item,
+  todayCheck,
+  priorInfo,
+  onSave,
+  isScanHighlighted,
+  scanHighlightMeta,
+}) {
   const [physPkg, setPhysPkg] = useState(
     todayCheck ? String(todayCheck.phys_pkg) : ''
   );
@@ -76,18 +84,43 @@ function CheckItemCard({ item, todayCheck, priorInfo, onSave }) {
 
   return (
     <article
+      id={`check-item-${item.id}`}
       className={`card check-card ${
         priorInfo
           ? 'check-card-priority'
           : todayCheck
             ? 'check-card-done'
             : ''
-      }`}
+      } ${isScanHighlighted ? 'check-card-scan-highlight' : ''}`}
     >
+      {isScanHighlighted && scanHighlightMeta && (
+        <div className="scan-card-banner" role="status">
+          <strong>
+            {scanHighlightMeta.newlyLinked
+              ? 'Barcode berhasil ditautkan!'
+              : 'Hasil scan ketemu!'}
+          </strong>{' '}
+          <span>
+            {item.name}
+            {item.code ? ` (${item.code})` : ''} · Komputer{' '}
+            <strong className="num">
+              {item.sys_pkg} PKG / {item.sys_frc} FRC
+            </strong>
+          </span>
+        </div>
+      )}
+
       <div className="item-card-top">
         <div className="item-identity">
           <h3 className="item-name">{item.name}</h3>
-          {item.code && <span className="code-pill">{item.code}</span>}
+          {(item.code || item.barcode) && (
+            <div className="item-meta-pills">
+              {item.code && <span className="code-pill">{item.code}</span>}
+              {item.barcode && (
+                <span className="barcode-pill num">BC: {item.barcode}</span>
+              )}
+            </div>
+          )}
         </div>
         {todayCheck && savedStatus && (
           <div className="badge-group">
@@ -204,10 +237,85 @@ export default function HariIniTab({
   today,
   loading,
   onUpsertCheck,
+  onLinkBarcode,
   onGoToItems,
 }) {
   const [search, setSearch] = useState('');
   const [lastFeedback, setLastFeedback] = useState(null);
+  const [scanFeedback, setScanFeedback] = useState(null);
+  const [highlightedItemId, setHighlightedItemId] = useState(null);
+  const [pendingJump, setPendingJump] = useState(null);
+  const highlightTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingJump) return;
+    let raf1 = 0;
+    let raf2 = 0;
+
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const cardEl = document.getElementById(
+          `check-item-${pendingJump.itemId}`
+        );
+        if (cardEl) {
+          cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        const pkgInput = document.getElementById(
+          `phys-pkg-${pendingJump.itemId}`
+        );
+        if (pkgInput) {
+          try {
+            pkgInput.focus({ preventScroll: true });
+          } catch {
+            pkgInput.focus();
+          }
+        }
+        setPendingJump(null);
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [pendingJump]);
+
+  function handleFoundScannedItem({ item, scannedValue, newlyLinked }) {
+    if (!item) return;
+
+    // Pastikan item tidak tersembunyi oleh filter pencarian
+    if (search.trim() !== '') {
+      setSearch('');
+    }
+
+    setScanFeedback({
+      itemId: item.id,
+      name: item.name,
+      code: item.code,
+      sysPkg: item.sys_pkg,
+      sysFrc: item.sys_frc,
+      scannedValue,
+      newlyLinked: Boolean(newlyLinked),
+    });
+
+    setHighlightedItemId(item.id);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedItemId(null);
+    }, 4500);
+
+    setPendingJump({ itemId: item.id, seq: Date.now() });
+  }
 
   const { todayChecksByItem, priorityList, regularList, checkedCount } =
     useMemo(() => {
@@ -287,7 +395,8 @@ export default function HariIniTab({
   const matchesQuery = (item) =>
     !query ||
     item.name.toLowerCase().includes(query) ||
-    (item.code && item.code.toLowerCase().includes(query));
+    (item.code && item.code.toLowerCase().includes(query)) ||
+    (item.barcode && item.barcode.toLowerCase().includes(query));
 
   const visiblePriorities = priorityList.filter((entry) =>
     matchesQuery(entry.item)
@@ -325,6 +434,37 @@ export default function HariIniTab({
               : `${items.length - checkedCount} item lagi belum dicek hari ini.`}
         </p>
       </section>
+
+      <BarcodeScanner
+        items={items}
+        onFoundItem={handleFoundScannedItem}
+        onLinkBarcode={onLinkBarcode}
+        disabled={loading && items.length === 0}
+      />
+
+      {scanFeedback && (
+        <div className="alert alert-success alert-dismissible" role="status">
+          <div>
+            <strong>
+              {scanFeedback.newlyLinked
+                ? 'Barcode ditautkan & ketemu:'
+                : 'Hasil scan ketemu:'}
+            </strong>{' '}
+            {scanFeedback.name}
+            {scanFeedback.code ? ` (${scanFeedback.code})` : ''} · Komputer{' '}
+            <strong className="num">
+              {scanFeedback.sysPkg} PKG / {scanFeedback.sysFrc} FRC
+            </strong>
+          </div>
+          <button
+            type="button"
+            className="btn-inline-close"
+            onClick={() => setScanFeedback(null)}
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {lastFeedback && (
         <div className="alert alert-success" role="status">
@@ -387,6 +527,10 @@ export default function HariIniTab({
                     todayCheck={todayChecksByItem.get(item.id) || null}
                     priorInfo={priorInfo}
                     onSave={handleSaveCheck}
+                    isScanHighlighted={highlightedItemId === item.id}
+                    scanHighlightMeta={
+                      scanFeedback?.itemId === item.id ? scanFeedback : null
+                    }
                   />
                 ))}
               </div>
@@ -424,6 +568,10 @@ export default function HariIniTab({
                     todayCheck={todayCheck}
                     priorInfo={null}
                     onSave={handleSaveCheck}
+                    isScanHighlighted={highlightedItemId === item.id}
+                    scanHighlightMeta={
+                      scanFeedback?.itemId === item.id ? scanFeedback : null
+                    }
                   />
                 ))}
               </div>

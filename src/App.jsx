@@ -11,6 +11,8 @@ import ItemTab from './components/ItemTab';
 import TurunBarangTab from './components/TurunBarangTab';
 import RiwayatTab from './components/RiwayatTab';
 
+const ITEMS_SELECT = 'id, code, name, barcode, sys_pkg, sys_frc, created_at';
+
 const TABS = [
   { id: 'hari_ini', label: 'Hari Ini' },
   { id: 'item', label: 'Item' },
@@ -77,7 +79,7 @@ export default function App() {
       const [itemsRes, checksRes, turunRes] = await Promise.all([
         supabase
           .from('items')
-          .select('id, code, name, sys_pkg, sys_frc, created_at')
+          .select(ITEMS_SELECT)
           .order('created_at', { ascending: false }),
         supabase
           .from('checks')
@@ -176,7 +178,7 @@ export default function App() {
         sys_pkg: payload.sys_pkg,
         sys_frc: payload.sys_frc,
       })
-      .select('id, code, name, sys_pkg, sys_frc, created_at')
+      .select(ITEMS_SELECT)
       .single();
 
     if (error) {
@@ -195,11 +197,63 @@ export default function App() {
         sys_frc: updates.sys_frc,
       })
       .eq('id', itemId)
-      .select('id, code, name, sys_pkg, sys_frc, created_at')
+      .select(ITEMS_SELECT)
       .single();
 
     if (error) {
       return { error: formatErrorID('ubah stok komputer', error) };
+    }
+
+    setItems((prev) => prev.map((it) => (it.id === itemId ? data : it)));
+    return { data };
+  }
+
+  async function handleLinkBarcode(itemId, barcode) {
+    if (!supabase) {
+      return { error: 'Koneksi Supabase belum siap.' };
+    }
+
+    const normalized =
+      barcode === null || barcode === undefined
+        ? null
+        : String(barcode).trim() || null;
+
+    const { data, error } = await supabase
+      .from('items')
+      .update({ barcode: normalized })
+      .eq('id', itemId)
+      .select(ITEMS_SELECT)
+      .single();
+
+    if (error) {
+      const msgLower = String(error.message || '').toLowerCase();
+      if (
+        error.code === '23505' ||
+        msgLower.includes('duplicate key') ||
+        msgLower.includes('unique')
+      ) {
+        const conflict = normalized
+          ? items.find(
+              (it) =>
+                it.id !== itemId &&
+                it.barcode &&
+                String(it.barcode).trim() === normalized
+            )
+          : null;
+        const ownerNote = conflict
+          ? ` yaitu "${conflict.name}"${conflict.code ? ` (${conflict.code})` : ''}`
+          : '';
+        return {
+          error: `Barcode "${normalized}" sudah dipakai item lain${ownerNote}. Lepas dulu dari item lama di tab Item kalau mau dipindah ya.`,
+        };
+      }
+
+      return {
+        error: formatErrorID(
+          normalized ? 'tautkan barcode' : 'lepas barcode',
+          error
+        ),
+      };
     }
 
     setItems((prev) => prev.map((it) => (it.id === itemId ? data : it)));
@@ -253,7 +307,7 @@ export default function App() {
                 sys_frc: safeFrc,
               })
               .eq('id', entry.id)
-              .select('id, code, name, sys_pkg, sys_frc, created_at')
+              .select(ITEMS_SELECT)
               .single();
 
             return { entry, data, error };
@@ -294,7 +348,7 @@ export default function App() {
         const { data, error } = await supabase
           .from('items')
           .insert(payload)
-          .select('id, code, name, sys_pkg, sys_frc, created_at');
+          .select(ITEMS_SELECT);
 
         if (error) {
           insertFailedCount += slice.length;
@@ -331,7 +385,7 @@ export default function App() {
       try {
         const { data: freshItems, error: refreshError } = await supabase
           .from('items')
-          .select('id, code, name, sys_pkg, sys_frc, created_at')
+          .select(ITEMS_SELECT)
           .order('created_at', { ascending: false });
 
         if (refreshError) {
@@ -525,6 +579,7 @@ export default function App() {
             today={today}
             loading={dataLoading}
             onUpsertCheck={handleUpsertCheck}
+            onLinkBarcode={handleLinkBarcode}
             onGoToItems={() => setActiveTab('item')}
           />
         )}
@@ -537,6 +592,7 @@ export default function App() {
             onUpdateItemStock={handleUpdateItemStock}
             onDeleteItem={handleDeleteItem}
             onImportMontok={handleImportMontok}
+            onLinkBarcode={handleLinkBarcode}
           />
         )}
 
