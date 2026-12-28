@@ -5,6 +5,12 @@ import {
   getCheckStatus,
   getTodayDateStr,
 } from './lib/format';
+import {
+  DEFAULT_JUMLAH_GRUP,
+  normalizeGrupCode,
+  normalizeJumlahGrup,
+  parseGrupNomor,
+} from './lib/grup';
 import AuthPage from './components/AuthPage';
 import HariIniTab from './components/HariIniTab';
 import ItemTab from './components/ItemTab';
@@ -12,7 +18,13 @@ import TurunBarangTab from './components/TurunBarangTab';
 import RiwayatTab from './components/RiwayatTab';
 
 const ITEMS_SELECT =
-  'id, code, name, barcode, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
+  'id, code, name, barcode, grup, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
+
+const DEFAULT_SETTINGS = {
+  jumlah_grup: DEFAULT_JUMLAH_GRUP,
+  anchor_date: null,
+  anchor_grup: 1,
+};
 
 const TABS = [
   { id: 'hari_ini', label: 'Hari Ini' },
@@ -29,6 +41,7 @@ export default function App() {
   const [items, setItems] = useState([]);
   const [checks, setChecks] = useState([]);
   const [turunBarang, setTurunBarang] = useState([]);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
   const [dataLoading, setDataLoading] = useState(false);
   const [globalError, setGlobalError] = useState('');
@@ -60,6 +73,7 @@ export default function App() {
         setItems([]);
         setChecks([]);
         setTurunBarang([]);
+        setSettings(DEFAULT_SETTINGS);
         setGlobalError('');
       }
     });
@@ -77,7 +91,7 @@ export default function App() {
     setGlobalError('');
 
     try {
-      const [itemsRes, checksRes, turunRes] = await Promise.all([
+      const [itemsRes, checksRes, turunRes, settingsRes] = await Promise.all([
         supabase
           .from('items')
           .select(ITEMS_SELECT)
@@ -92,9 +106,15 @@ export default function App() {
           .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date')
           .order('note_date', { ascending: false })
           .order('id', { ascending: false }),
+        supabase
+          .from('user_settings')
+          .select('jumlah_grup, anchor_date, anchor_grup, updated_at')
+          .eq('user_id', session.user.id)
+          .maybeSingle(),
       ]);
 
-      const firstError = itemsRes.error || checksRes.error || turunRes.error;
+      const firstError =
+        itemsRes.error || checksRes.error || turunRes.error || settingsRes.error;
       if (firstError) {
         setGlobalError(formatErrorID('ambil data dari server', firstError));
       }
@@ -102,6 +122,22 @@ export default function App() {
       if (itemsRes.data) setItems(itemsRes.data);
       if (checksRes.data) setChecks(checksRes.data);
       if (turunRes.data) setTurunBarang(turunRes.data);
+      if (settingsRes.data) {
+        const safeJumlah = normalizeJumlahGrup(settingsRes.data.jumlah_grup);
+        const safeAnchorGrup = Math.min(
+          safeJumlah,
+          Math.max(1, parseGrupNomor(settingsRes.data.anchor_grup, 1))
+        );
+        setSettings({
+          jumlah_grup: safeJumlah,
+          anchor_date: settingsRes.data.anchor_date
+            ? String(settingsRes.data.anchor_date).slice(0, 10)
+            : null,
+          anchor_grup: safeAnchorGrup,
+        });
+      } else if (!settingsRes.error) {
+        setSettings(DEFAULT_SETTINGS);
+      }
     } catch (err) {
       setGlobalError(formatErrorID('ambil data', err));
     } finally {
@@ -170,17 +206,146 @@ export default function App() {
     }
   }
 
+  async function handleSaveSettings(partial) {
+    if (!supabase || !session) {
+      return { error: 'Koneksi Supabase belum siap.' };
+    }
+
+    const merged = { ...settings, ...partial };
+    const safeJumlahGrup = normalizeJumlahGrup(merged.jumlah_grup);
+    const safeAnchorGrup = Math.min(
+      safeJumlahGrup,
+      Math.max(1, parseGrupNomor(merged.anchor_grup, 1))
+    );
+    const rawAnchorDate = merged.anchor_date
+      ? String(merged.anchor_date).trim().slice(0, 10)
+      : null;
+    const safeAnchorDate = rawAnchorDate || null;
+
+    const { data, error } = await supabase
+      .from('user_settings')
+      .upsert(
+        {
+          user_id: session.user.id,
+          jumlah_grup: safeJumlahGrup,
+          anchor_date: safeAnchorDate,
+          anchor_grup: safeAnchorGrup,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      )
+      .select('jumlah_grup, anchor_date, anchor_grup, updated_at')
+      .single();
+
+    if (error) {
+      return { error: formatErrorID('simpan pengaturan grup', error) };
+    }
+
+    const nextState = {
+      jumlah_grup: normalizeJumlahGrup(data.jumlah_grup),
+      anchor_date: data.anchor_date ? String(data.anchor_date).slice(0, 10) : null,
+      anchor_grup: Math.min(
+        normalizeJumlahGrup(data.jumlah_grup),
+        Math.max(1, parseGrupNomor(data.anchor_grup, 1))
+      ),
+    };
+    setSettings(nextState);
+    return { data: nextState };
+  }
+
+  async function handleBagiGrup(assignments = [], jumlahGrup) {
+    if (!supabase || !session) {
+      return {
+        updatedCount: 0,
+        failedCount: assignments.length,
+        errors: ['Koneksi Supabase belum siap.'],
+      };
+    }
+
+    const safeJumlahGrup = normalizeJumlahGrup(jumlahGrup);
+    const updatedMap = new Map();
+    const errors = [];
+    let updatedCount = 0;
+    let failedCount = 0;
+
+    const UPDATE_CONCURRENCY = 10;
+    for (let i = 0; i < assignments.length; i += UPDATE_CONCURRENCY) {
+      const slice = assignments.slice(i, i + UPDATE_CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async (entry) => {
+          const itemObj = entry.item || entry;
+          const itemId = itemObj.id;
+          const safeGrup = normalizeGrupCode(entry.grup);
+          try {
+            const { data, error } = await supabase
+              .from('items')
+              .update({ grup: safeGrup })
+              .eq('id', itemId)
+              .select(ITEMS_SELECT)
+              .single();
+
+            return { itemObj, data, error };
+          } catch (err) {
+            return { itemObj, data: null, error: err };
+          }
+        })
+      );
+
+      for (const { itemObj, data, error } of results) {
+        if (error) {
+          failedCount += 1;
+          const label = itemObj.code
+            ? `${itemObj.code} (${itemObj.name})`
+            : itemObj.name || itemObj.id;
+          errors.push(formatErrorID(`atur grup ${label}`, error));
+        } else if (data) {
+          updatedCount += 1;
+          updatedMap.set(data.id, data);
+        } else {
+          failedCount += 1;
+          const label = itemObj.code
+            ? `${itemObj.code} (${itemObj.name})`
+            : itemObj.name || itemObj.id;
+          errors.push(`Gagal atur grup ${label}: data tidak ditemukan.`);
+        }
+      }
+    }
+
+    if (updatedMap.size > 0) {
+      setItems((prev) => prev.map((it) => updatedMap.get(it.id) || it));
+    }
+
+    if (updatedCount > 0 || assignments.length === 0) {
+      const settingsRes = await handleSaveSettings({
+        jumlah_grup: safeJumlahGrup,
+        anchor_date: today,
+        anchor_grup: 1,
+      });
+      if (settingsRes.error) {
+        errors.push(settingsRes.error);
+      }
+    }
+
+    return {
+      updatedCount,
+      failedCount,
+      errors,
+    };
+  }
+
   async function handleAddItem(payload) {
     const safeSysPkg = Math.max(0, Math.trunc(Number(payload.sys_pkg) || 0));
     const safeSysFrc = Math.max(0, Math.trunc(Number(payload.sys_frc) || 0));
     const safeAvailPkg = Math.max(0, Math.trunc(Number(payload.avail_pkg) || 0));
     const safeAvailFrc = Math.max(0, Math.trunc(Number(payload.avail_frc) || 0));
+    const safeGrup = normalizeGrupCode(payload.grup);
 
     const { data, error } = await supabase
       .from('items')
       .insert({
         code: payload.code,
         name: payload.name,
+        grup: safeGrup,
         sys_pkg: safeSysPkg,
         sys_frc: safeSysFrc,
         avail_pkg: safeAvailPkg,
@@ -203,14 +368,20 @@ export default function App() {
     const safeAvailPkg = Math.max(0, Math.trunc(Number(updates.avail_pkg) || 0));
     const safeAvailFrc = Math.max(0, Math.trunc(Number(updates.avail_frc) || 0));
 
+    const updatePayload = {
+      sys_pkg: safeSysPkg,
+      sys_frc: safeSysFrc,
+      avail_pkg: safeAvailPkg,
+      avail_frc: safeAvailFrc,
+    };
+
+    if ('grup' in updates) {
+      updatePayload.grup = normalizeGrupCode(updates.grup);
+    }
+
     const { data, error } = await supabase
       .from('items')
-      .update({
-        sys_pkg: safeSysPkg,
-        sys_frc: safeSysFrc,
-        avail_pkg: safeAvailPkg,
-        avail_frc: safeAvailFrc,
-      })
+      .update(updatePayload)
       .eq('id', itemId)
       .select(ITEMS_SELECT)
       .single();
@@ -604,6 +775,7 @@ export default function App() {
             items={items}
             checks={checks}
             today={today}
+            settings={settings}
             loading={dataLoading}
             onUpsertCheck={handleUpsertCheck}
             onLinkBarcode={handleLinkBarcode}
@@ -614,12 +786,16 @@ export default function App() {
         {activeTab === 'item' && (
           <ItemTab
             items={items}
+            today={today}
+            settings={settings}
             loading={dataLoading}
             onAddItem={handleAddItem}
             onUpdateItemStock={handleUpdateItemStock}
             onDeleteItem={handleDeleteItem}
             onImportMontok={handleImportMontok}
             onLinkBarcode={handleLinkBarcode}
+            onSaveSettings={handleSaveSettings}
+            onBagiGrup={handleBagiGrup}
           />
         )}
 

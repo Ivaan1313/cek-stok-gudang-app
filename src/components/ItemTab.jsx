@@ -1,17 +1,83 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { formatPkgFrc, getItemOut, parseNonNegInt } from '../lib/format';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  formatDateID,
+  formatPkgFrc,
+  formatTodayLongID,
+  getItemOut,
+  getTodayDateStr,
+  parseNonNegInt,
+} from '../lib/format';
+import {
+  DEFAULT_JUMLAH_GRUP,
+  MAX_JUMLAH_GRUP,
+  MIN_JUMLAH_GRUP,
+  bagiGrup,
+  daftarGrup,
+  grupHariKerjaBerikutnya,
+  hitungGrupHariIni,
+  isAkhirPekan,
+  normalizeJumlahGrup,
+  parseGrupNomor,
+} from '../lib/grup';
 
 const PREVIEW_LIMIT = 15;
+const ALL_GRUP_OPTIONS = daftarGrup(MAX_JUMLAH_GRUP);
+const JUMLAH_GRUP_CHOICES = Array.from(
+  { length: MAX_JUMLAH_GRUP - MIN_JUMLAH_GRUP + 1 },
+  (_, idx) => MIN_JUMLAH_GRUP + idx
+);
 
 export default function ItemTab({
   items,
+  today,
+  settings,
   loading,
   onAddItem,
   onUpdateItemStock,
   onDeleteItem,
   onImportMontok,
   onLinkBarcode,
+  onSaveSettings,
+  onBagiGrup,
 }) {
+  const effectiveToday = today || getTodayDateStr();
+  const safeJumlahGrupSetting = normalizeJumlahGrup(
+    settings?.jumlah_grup ?? DEFAULT_JUMLAH_GRUP
+  );
+  const safeAnchorGrupSetting = Math.min(
+    safeJumlahGrupSetting,
+    Math.max(1, parseGrupNomor(settings?.anchor_grup, 1))
+  );
+  const safeAnchorDateSetting = settings?.anchor_date || null;
+
+  // State Grup Cek Bergilir
+  const [selectedJumlahGrup, setSelectedJumlahGrup] = useState(
+    safeJumlahGrupSetting
+  );
+  const [grupPreview, setGrupPreview] = useState(null);
+  const [savingBagiGrup, setSavingBagiGrup] = useState(false);
+  const [bagiGrupError, setBagiGrupError] = useState('');
+  const [bagiGrupResult, setBagiGrupResult] = useState(null);
+
+  // State pengaturan rotasi (anchor)
+  const [anchorDateInput, setAnchorDateInput] = useState(
+    safeAnchorDateSetting || effectiveToday
+  );
+  const [anchorGrupInput, setAnchorGrupInput] = useState(
+    String(safeAnchorGrupSetting)
+  );
+  const [savingRotation, setSavingRotation] = useState(false);
+  const [rotationError, setRotationError] = useState('');
+  const [rotationSuccess, setRotationSuccess] = useState('');
+
+  useEffect(() => {
+    setSelectedJumlahGrup(safeJumlahGrupSetting);
+  }, [safeJumlahGrupSetting]);
+
+  useEffect(() => {
+    setAnchorDateInput(safeAnchorDateSetting || effectiveToday);
+    setAnchorGrupInput(String(safeAnchorGrupSetting));
+  }, [safeAnchorDateSetting, safeAnchorGrupSetting, effectiveToday]);
   // State Import MONTOK PDF
   const pdfInputRef = useRef(null);
   const [parsingPdf, setParsingPdf] = useState(false);
@@ -24,6 +90,7 @@ export default function ItemTab({
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
+  const [newGrup, setNewGrup] = useState('');
   const [sysPkg, setSysPkg] = useState('');
   const [sysFrc, setSysFrc] = useState('');
   const [availPkg, setAvailPkg] = useState('');
@@ -34,12 +101,13 @@ export default function ItemTab({
 
   const [search, setSearch] = useState('');
 
-  // State edit stok item
+  // State edit stok & grup item
   const [editingId, setEditingId] = useState(null);
   const [editPkg, setEditPkg] = useState('');
   const [editFrc, setEditFrc] = useState('');
   const [editAvailPkg, setEditAvailPkg] = useState('');
   const [editAvailFrc, setEditAvailFrc] = useState('');
+  const [editGrup, setEditGrup] = useState('');
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -51,6 +119,182 @@ export default function ItemTab({
   // State lepas barcode per item
   const [confirmUnlinkId, setConfirmUnlinkId] = useState(null);
   const [unlinkingId, setUnlinkingId] = useState(null);
+
+  // Ringkasan distribusi grup item saat ini
+  const grupDistribution = useMemo(() => {
+    const counts = new Map();
+    for (const g of daftarGrup(safeJumlahGrupSetting)) {
+      counts.set(g, 0);
+    }
+    let unassignedCount = 0;
+
+    for (const item of items) {
+      if (item.grup) {
+        counts.set(item.grup, (counts.get(item.grup) || 0) + 1);
+      } else {
+        unassignedCount += 1;
+      }
+    }
+
+    const entries = Array.from(counts.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0], 'id', { numeric: true })
+    );
+
+    return { entries, unassignedCount };
+  }, [items, safeJumlahGrupSetting]);
+
+  // Grup hari ini menurut pengaturan tersimpan
+  const todayIsWeekend = isAkhirPekan(effectiveToday);
+  const todayGrupCurrent = useMemo(
+    () =>
+      hitungGrupHariIni(
+        effectiveToday,
+        safeAnchorDateSetting,
+        safeAnchorGrupSetting,
+        safeJumlahGrupSetting
+      ),
+    [
+      effectiveToday,
+      safeAnchorDateSetting,
+      safeAnchorGrupSetting,
+      safeJumlahGrupSetting,
+    ]
+  );
+
+  const nextWorkdayCurrent = useMemo(
+    () =>
+      grupHariKerjaBerikutnya(
+        effectiveToday,
+        safeAnchorDateSetting,
+        safeAnchorGrupSetting,
+        safeJumlahGrupSetting
+      ),
+    [
+      effectiveToday,
+      safeAnchorDateSetting,
+      safeAnchorGrupSetting,
+      safeJumlahGrupSetting,
+    ]
+  );
+
+  // Ringkasan pratinjau pembagian grup otomatis
+  const grupPreviewSummary = useMemo(() => {
+    if (!grupPreview) return null;
+    const grouped = new Map();
+    for (const g of daftarGrup(grupPreview.jumlahGrup)) {
+      grouped.set(g, []);
+    }
+    for (const entry of grupPreview.assignments) {
+      const list = grouped.get(entry.grup);
+      if (list) list.push(entry.item);
+    }
+    return Array.from(grouped.entries()).map(([grup, list]) => ({
+      grup,
+      count: list.length,
+      samples: list.slice(0, 4),
+    }));
+  }, [grupPreview]);
+
+  function handlePreviewBagiGrup() {
+    if (items.length === 0 || savingBagiGrup) return;
+    setBagiGrupError('');
+    setBagiGrupResult(null);
+    const assignments = bagiGrup(items, selectedJumlahGrup);
+    setGrupPreview({
+      jumlahGrup: selectedJumlahGrup,
+      assignments,
+    });
+  }
+
+  function handleCancelBagiGrup() {
+    if (savingBagiGrup) return;
+    setGrupPreview(null);
+    setBagiGrupError('');
+  }
+
+  async function handleConfirmBagiGrup() {
+    if (!grupPreview || !onBagiGrup || savingBagiGrup) return;
+    setBagiGrupError('');
+    setBagiGrupResult(null);
+    setSavingBagiGrup(true);
+    try {
+      const res = await onBagiGrup(
+        grupPreview.assignments,
+        grupPreview.jumlahGrup
+      );
+      setBagiGrupResult({
+        ...res,
+        jumlahGrup: grupPreview.jumlahGrup,
+        anchorDate: effectiveToday,
+      });
+      if (res.updatedCount > 0 || res.failedCount === 0) {
+        setGrupPreview(null);
+      }
+    } catch (err) {
+      setBagiGrupError(
+        `Gagal menyimpan pembagian grup: ${err?.message || 'terjadi kesalahan'}`
+      );
+    } finally {
+      setSavingBagiGrup(false);
+    }
+  }
+
+  async function handleSaveRotationSubmit(e) {
+    e.preventDefault();
+    if (!onSaveSettings || savingRotation) return;
+    setRotationError('');
+    setRotationSuccess('');
+
+    if (!anchorDateInput) {
+      setRotationError('Pilih tanggal anchor dulu ya.');
+      return;
+    }
+
+    const parsedAnchorGrup = parseGrupNomor(anchorGrupInput, 1);
+    if (parsedAnchorGrup < 1 || parsedAnchorGrup > safeJumlahGrupSetting) {
+      setRotationError(
+        `Grup anchor harus antara G1 sampai G${safeJumlahGrupSetting}.`
+      );
+      return;
+    }
+
+    setSavingRotation(true);
+    const res = await onSaveSettings({
+      anchor_date: anchorDateInput,
+      anchor_grup: parsedAnchorGrup,
+    });
+    setSavingRotation(false);
+
+    if (res?.error) {
+      setRotationError(res.error);
+      return;
+    }
+
+    const updatedTodayGrup = hitungGrupHariIni(
+      effectiveToday,
+      anchorDateInput,
+      parsedAnchorGrup,
+      safeJumlahGrupSetting
+    );
+    const nextInfo = grupHariKerjaBerikutnya(
+      effectiveToday,
+      anchorDateInput,
+      parsedAnchorGrup,
+      safeJumlahGrupSetting
+    );
+
+    if (updatedTodayGrup) {
+      setRotationSuccess(
+        `Pengaturan rotasi tersimpan! Grup hari ini: ${updatedTodayGrup}.`
+      );
+    } else if (nextInfo) {
+      setRotationSuccess(
+        `Pengaturan rotasi tersimpan! Hari ini akhir pekan — hari kerja berikutnya (${formatDateID(nextInfo.tanggal)}): ${nextInfo.grup}.`
+      );
+    } else {
+      setRotationSuccess('Pengaturan rotasi berhasil disimpan.');
+    }
+  }
 
   // Hitung pratinjau MONTOK terhadap daftar item saat ini
   const previewAnalysis = useMemo(() => {
@@ -299,6 +543,7 @@ export default function ItemTab({
     const result = await onAddItem({
       code: code.trim() || null,
       name: cleanName,
+      grup: newGrup || null,
       sys_pkg: pkgParsed.value,
       sys_frc: frcParsed.value,
       avail_pkg: availPkgParsed.value,
@@ -313,6 +558,7 @@ export default function ItemTab({
 
     setCode('');
     setName('');
+    setNewGrup('');
     setSysPkg('');
     setSysFrc('');
     setAvailPkg('');
@@ -330,6 +576,7 @@ export default function ItemTab({
     setEditFrc(String(item.sys_frc ?? 0));
     setEditAvailPkg(String(item.avail_pkg ?? 0));
     setEditAvailFrc(String(item.avail_frc ?? 0));
+    setEditGrup(item.grup || '');
   }
 
   function cancelEdit() {
@@ -366,6 +613,7 @@ export default function ItemTab({
       sys_frc: frcParsed.value,
       avail_pkg: availPkgParsed.value,
       avail_frc: availFrcParsed.value,
+      grup: editGrup || null,
     });
     setSavingEdit(false);
 
@@ -412,6 +660,7 @@ export default function ItemTab({
         (item) =>
           item.name.toLowerCase().includes(query) ||
           (item.code && item.code.toLowerCase().includes(query)) ||
+          (item.grup && item.grup.toLowerCase().includes(query)) ||
           (item.barcode && item.barcode.toLowerCase().includes(query))
       )
     : items;
@@ -692,6 +941,315 @@ export default function ItemTab({
         )}
       </section>
 
+      <section className="card grup-card stack-md">
+        <div>
+          <h2 className="section-title">Grup Cek Bergilir</h2>
+          <p className="muted-text">
+            Bagi semua item ke beberapa grup supaya tiap hari kerja (Senin–Jumat)
+            cukup cek 1 grup secara bergilir. Item yang selisih atau tertinggal
+            &gt;7 hari tetap otomatis muncul di tab Hari Ini.
+          </p>
+        </div>
+
+        <div className="grup-status-box">
+          <div className="grup-status-label">
+            Jadwal hari ini ({formatTodayLongID(effectiveToday)}):
+          </div>
+          {todayIsWeekend ? (
+            <div className="grup-status-value">
+              Libur (akhir pekan)
+              {nextWorkdayCurrent && (
+                <span className="grup-status-sub">
+                  {' '}
+                  — hari kerja berikutnya ({formatDateID(nextWorkdayCurrent.tanggal)}
+                  ): <strong>{nextWorkdayCurrent.grup}</strong>
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="grup-status-value">
+              <span className="grup-pill grup-pill-lg">
+                {todayGrupCurrent || 'G1'}
+              </span>
+              <span className="grup-status-sub">
+                {safeAnchorDateSetting
+                  ? `Anchor: ${formatDateID(safeAnchorDateSetting)} = G${safeAnchorGrupSetting} (${safeJumlahGrupSetting} grup)`
+                  : `Belum ada tanggal anchor (default hari ini = G1, ${safeJumlahGrupSetting} grup)`}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="stack-sm">
+          <span className="grup-sublabel">Jumlah item per grup saat ini:</span>
+          <div className="grup-summary-chips">
+            {grupDistribution.entries.map(([grupLabel, count]) => (
+              <div key={grupLabel} className="grup-summary-chip">
+                <span className="grup-pill">{grupLabel}</span>
+                <strong className="num">{count}</strong>
+              </div>
+            ))}
+            <div className="grup-summary-chip grup-summary-chip-muted">
+              <span>Belum ada grup</span>
+              <strong className="num">{grupDistribution.unassignedCount}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="stack-sm">
+          <span className="grup-sublabel">Pilih jumlah grup (2–7):</span>
+          <div
+            className="grup-count-selector"
+            role="group"
+            aria-label="Pilih jumlah grup cek bergilir"
+          >
+            {JUMLAH_GRUP_CHOICES.map((num) => (
+              <button
+                key={num}
+                type="button"
+                className={`grup-count-btn num ${
+                  selectedJumlahGrup === num ? 'active' : ''
+                }`}
+                aria-pressed={selectedJumlahGrup === num}
+                onClick={() => {
+                  setSelectedJumlahGrup(num);
+                  setGrupPreview(null);
+                  setBagiGrupError('');
+                }}
+                disabled={savingBagiGrup}
+              >
+                {num}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className={`btn btn-block ${
+            grupPreview ? 'btn-secondary' : 'btn-primary'
+          }`}
+          onClick={handlePreviewBagiGrup}
+          disabled={items.length === 0 || savingBagiGrup}
+        >
+          {items.length === 0
+            ? 'Tambah Item Dulu untuk Bagi Grup'
+            : grupPreview
+              ? `Buat Ulang Pratinjau (${selectedJumlahGrup} Grup)`
+              : 'Bagi Grup Otomatis'}
+        </button>
+
+        {bagiGrupError && (
+          <div className="alert alert-error" role="alert">
+            {bagiGrupError}
+          </div>
+        )}
+
+        {bagiGrupResult && (() => {
+          const hasErrors =
+            bagiGrupResult.failedCount > 0 ||
+            (bagiGrupResult.errors && bagiGrupResult.errors.length > 0);
+          const alertClass = !hasErrors
+            ? 'alert-success'
+            : bagiGrupResult.updatedCount > 0
+              ? 'alert-warn'
+              : 'alert-error';
+          const nextAfterSave = grupHariKerjaBerikutnya(
+            bagiGrupResult.anchorDate,
+            bagiGrupResult.anchorDate,
+            1,
+            bagiGrupResult.jumlahGrup
+          );
+          return (
+            <div
+              className={`alert ${alertClass} stack-sm`}
+              role={hasErrors ? 'alert' : 'status'}
+            >
+              <div>
+                <strong>
+                  {!hasErrors
+                    ? 'Pembagian grup tersimpan!'
+                    : bagiGrupResult.updatedCount > 0
+                      ? 'Pembagian grup tersimpan sebagian'
+                      : 'Gagal menyimpan pembagian grup'}
+                </strong>
+                <div>
+                  Berhasil diatur:{' '}
+                  <strong>{bagiGrupResult.updatedCount}</strong> item ke{' '}
+                  <strong>{bagiGrupResult.jumlahGrup} grup</strong>
+                  {bagiGrupResult.failedCount > 0 && (
+                    <> (gagal: {bagiGrupResult.failedCount})</>
+                  )}
+                  .
+                </div>
+                {bagiGrupResult.updatedCount > 0 && (
+                  <div className="small-note">
+                    Rotasi dimulai: hari ini (
+                    {formatDateID(bagiGrupResult.anchorDate)}) ={' '}
+                    <strong>G1</strong>
+                    {nextAfterSave && (
+                      <>
+                        , hari kerja berikutnya (
+                        {formatDateID(nextAfterSave.tanggal)}) ={' '}
+                        <strong>{nextAfterSave.grup}</strong>, dst.
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {bagiGrupResult.errors && bagiGrupResult.errors.length > 0 && (
+                <ul className="montok-error-list">
+                  {bagiGrupResult.errors.slice(0, 3).map((msg, idx) => (
+                    <li key={idx}>{msg}</li>
+                  ))}
+                  {bagiGrupResult.errors.length > 3 && (
+                    <li>
+                      ...dan {bagiGrupResult.errors.length - 3} error lainnya.
+                    </li>
+                  )}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
+
+        {grupPreview && grupPreviewSummary && (
+          <div className="inline-panel stack-md">
+            <div>
+              <p className="inline-panel-title">
+                Pratinjau Pembagian ({grupPreview.jumlahGrup} Grup ·{' '}
+                {grupPreview.assignments.length} Item)
+              </p>
+              <p className="muted-text small-note">
+                Belum ada data yang berubah. Urutan mengikuti kode item lalu
+                nama item. Kalau disimpan, hari ini ditetapkan sebagai{' '}
+                <strong>G1</strong>.
+              </p>
+            </div>
+
+            <div className="grup-preview-list">
+              {grupPreviewSummary.map((group) => (
+                <div key={group.grup} className="grup-preview-card">
+                  <div className="grup-preview-head">
+                    <span className="grup-pill">{group.grup}</span>
+                    <strong className="num">{group.count} item</strong>
+                  </div>
+                  {group.samples.length > 0 ? (
+                    <ul className="grup-preview-samples">
+                      {group.samples.map((sample) => (
+                        <li key={sample.id}>
+                          {sample.code ? `${sample.code} — ` : ''}
+                          {sample.name}
+                        </li>
+                      ))}
+                      {group.count > group.samples.length && (
+                        <li className="grup-preview-more">
+                          ...dan {group.count - group.samples.length} item
+                          lainnya
+                        </li>
+                      )}
+                    </ul>
+                  ) : (
+                    <p className="muted-text small-note">Belum ada item.</p>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                onClick={handleConfirmBagiGrup}
+                disabled={savingBagiGrup}
+              >
+                {savingBagiGrup
+                  ? 'Lagi menyimpan pembagian...'
+                  : 'Simpan Pembagian'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={handleCancelBagiGrup}
+                disabled={savingBagiGrup}
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        )}
+
+        <hr className="grup-divider" />
+
+        <form onSubmit={handleSaveRotationSubmit} className="stack-sm" noValidate>
+          <div>
+            <h3 className="grup-section-subtitle">Pengaturan Rotasi (Anchor)</h3>
+            <p className="muted-text small-note">
+              Geser jadwal rotasi dengan memilih satu tanggal acuan (anchor) dan
+              grup yang berlaku pada tanggal itu.
+            </p>
+          </div>
+
+          {rotationError && (
+            <div className="alert alert-error" role="alert">
+              {rotationError}
+            </div>
+          )}
+          {rotationSuccess && (
+            <div className="alert alert-success" role="status">
+              {rotationSuccess}
+            </div>
+          )}
+
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="anchor-date-input">Tanggal Anchor</label>
+              <input
+                id="anchor-date-input"
+                type="date"
+                value={anchorDateInput}
+                onChange={(e) => {
+                  setAnchorDateInput(e.target.value);
+                  setRotationSuccess('');
+                  setRotationError('');
+                }}
+                disabled={savingRotation}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="anchor-grup-select">Grup di Tanggal Itu</label>
+              <select
+                id="anchor-grup-select"
+                value={anchorGrupInput}
+                onChange={(e) => {
+                  setAnchorGrupInput(e.target.value);
+                  setRotationSuccess('');
+                  setRotationError('');
+                }}
+                disabled={savingRotation}
+              >
+                {daftarGrup(safeJumlahGrupSetting).map((gLabel, idx) => (
+                  <option key={gLabel} value={String(idx + 1)}>
+                    {gLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-secondary btn-block"
+            disabled={savingRotation}
+          >
+            {savingRotation
+              ? 'Menyimpan pengaturan...'
+              : 'Simpan Pengaturan Rotasi'}
+          </button>
+        </form>
+      </section>
+
       <section className="card">
         <h2 className="section-title">Tambah Item Baru</h2>
         <p className="muted-text">
@@ -734,6 +1292,23 @@ export default function ItemTab({
               onChange={(e) => setCode(e.target.value)}
               disabled={savingNew}
             />
+          </div>
+
+          <div className="field">
+            <label htmlFor="item-grup">Grup Cek Bergilir (opsional)</label>
+            <select
+              id="item-grup"
+              value={newGrup}
+              onChange={(e) => setNewGrup(e.target.value)}
+              disabled={savingNew}
+            >
+              <option value="">Belum ada grup</option>
+              {ALL_GRUP_OPTIONS.map((gLabel) => (
+                <option key={gLabel} value={gLabel}>
+                  {gLabel}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid-2">
@@ -819,7 +1394,7 @@ export default function ItemTab({
           <div className="field">
             <input
               type="search"
-              placeholder="Cari nama, kode, atau barcode item..."
+              placeholder="Cari nama, kode, grup, atau barcode item..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Cari item"
@@ -872,8 +1447,11 @@ export default function ItemTab({
                   <div className="item-card-top">
                     <div className="item-identity">
                       <h3 className="item-name">{item.name}</h3>
-                      {(item.code || item.barcode) && (
+                      {(item.grup || item.code || item.barcode) && (
                         <div className="item-meta-pills">
+                          {item.grup && (
+                            <span className="grup-pill">{item.grup}</span>
+                          )}
                           {item.code && (
                             <span className="code-pill">{item.code}</span>
                           )}
@@ -920,12 +1498,28 @@ export default function ItemTab({
 
                   {isEditing ? (
                     <div className="inline-panel stack-sm">
-                      <p className="inline-panel-title">Edit Stok Item</p>
+                      <p className="inline-panel-title">Edit Stok &amp; Grup Item</p>
                       {editError && (
                         <div className="alert alert-error" role="alert">
                           {editError}
                         </div>
                       )}
+                      <div className="field">
+                        <label htmlFor={`edit-grup-${item.id}`}>Grup</label>
+                        <select
+                          id={`edit-grup-${item.id}`}
+                          value={editGrup}
+                          onChange={(e) => setEditGrup(e.target.value)}
+                          disabled={savingEdit}
+                        >
+                          <option value="">Belum ada grup</option>
+                          {ALL_GRUP_OPTIONS.map((gLabel) => (
+                            <option key={gLabel} value={gLabel}>
+                              {gLabel}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="grid-2">
                         <div className="field">
                           <label htmlFor={`edit-pkg-${item.id}`}>
@@ -1009,7 +1603,7 @@ export default function ItemTab({
                           onClick={() => handleSaveEdit(item.id)}
                           disabled={savingEdit}
                         >
-                          {savingEdit ? 'Menyimpan...' : 'Simpan Stok'}
+                          {savingEdit ? 'Menyimpan...' : 'Simpan'}
                         </button>
                       </div>
                     </div>
@@ -1077,7 +1671,7 @@ export default function ItemTab({
                           className="btn btn-secondary"
                           onClick={() => startEdit(item)}
                         >
-                          Edit Stok
+                          Edit Stok &amp; Grup
                         </button>
                         <button
                           type="button"

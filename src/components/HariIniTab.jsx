@@ -7,12 +7,25 @@ import {
   getItemOut,
   parseNonNegInt,
 } from '../lib/format';
+import {
+  DEFAULT_BATAS_TERTINGGAL,
+  DEFAULT_JUMLAH_GRUP,
+  grupHariKerjaBerikutnya,
+  hitungGrupHariIni,
+  isAkhirPekan,
+  isTertinggal,
+  normalizeJumlahGrup,
+  parseGrupNomor,
+  selisihHariKalender,
+} from '../lib/grup';
 import BarcodeScanner from './BarcodeScanner';
 
 function CheckItemCard({
   item,
   todayCheck,
   priorInfo,
+  tertinggalInfo,
+  isOutside,
   onSave,
   isScanHighlighted,
   scanHighlightMeta,
@@ -99,7 +112,9 @@ function CheckItemCard({
           ? 'check-card-priority'
           : todayCheck
             ? 'check-card-done'
-            : ''
+            : tertinggalInfo
+              ? 'check-card-tertinggal'
+              : ''
       } ${isScanHighlighted ? 'check-card-scan-highlight' : ''}`}
     >
       {isScanHighlighted && scanHighlightMeta && (
@@ -132,8 +147,9 @@ function CheckItemCard({
       <div className="item-card-top">
         <div className="item-identity">
           <h3 className="item-name">{item.name}</h3>
-          {(item.code || item.barcode) && (
+          {(item.grup || item.code || item.barcode) && (
             <div className="item-meta-pills">
+              {item.grup && <span className="grup-pill">{item.grup}</span>}
               {item.code && <span className="code-pill">{item.code}</span>}
               {item.barcode && (
                 <span className="barcode-pill num">BC: {item.barcode}</span>
@@ -141,26 +157,60 @@ function CheckItemCard({
             </div>
           )}
         </div>
-        {todayCheck && savedStatus && (
-          <div className="badge-group">
-            <span className="badge badge-done">Sudah dicek</span>
-            <span className={`badge badge-${savedStatus.type}`}>
-              {savedStatus.label}
-            </span>
-          </div>
-        )}
+        <div className="badge-group">
+          {todayCheck && savedStatus ? (
+            <>
+              <span className="badge badge-done">Sudah dicek</span>
+              <span className={`badge badge-${savedStatus.type}`}>
+                {savedStatus.label}
+              </span>
+              {isOutside && (
+                <span className="badge badge-outside">Di luar daftar</span>
+              )}
+            </>
+          ) : (
+            <>
+              {tertinggalInfo && (
+                <span className="badge badge-tertinggal">Tertinggal</span>
+              )}
+              {isOutside && (
+                <span className="badge badge-outside">Di luar daftar</span>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {priorInfo && (
         <div className="priority-callout">
-          <strong>Selisih cek terakhir ({formatDateID(priorInfo.check.check_date)}):</strong>{' '}
+          <strong>
+            Selisih cek terakhir ({formatDateID(priorInfo.check.check_date)}):
+          </strong>{' '}
           <span className={`text-status-${priorInfo.status.type}`}>
             {priorInfo.status.label}
           </span>
           <div className="priority-callout-sub">
             Kemarin: Komputer {priorInfo.check.sys_pkg}/{priorInfo.check.sys_frc}{' '}
-            vs Fisik {priorInfo.check.phys_pkg}/{priorInfo.check.phys_frc} (PKG/FRC)
+            vs Fisik {priorInfo.check.phys_pkg}/{priorInfo.check.phys_frc}{' '}
+            (PKG/FRC)
           </div>
+        </div>
+      )}
+
+      {tertinggalInfo && !todayCheck && (
+        <div className="tertinggal-callout">
+          {tertinggalInfo.neverChecked ? (
+            <>
+              <strong>Belum pernah dicek</strong> (ditambah{' '}
+              <span className="num">{tertinggalInfo.daysAgo}</span> hari lalu).
+            </>
+          ) : (
+            <>
+              <strong>Terakhir dicek {formatDateID(tertinggalInfo.lastDate)}</strong>{' '}
+              (<span className="num">{tertinggalInfo.daysAgo}</span> hari lalu,
+              lebih dari {DEFAULT_BATAS_TERTINGGAL} hari).
+            </>
+          )}
         </div>
       )}
 
@@ -276,17 +326,47 @@ export default function HariIniTab({
   items,
   checks,
   today,
+  settings,
   loading,
   onUpsertCheck,
   onLinkBarcode,
   onGoToItems,
 }) {
   const [search, setSearch] = useState('');
+  const [showAllOutside, setShowAllOutside] = useState(false);
   const [lastFeedback, setLastFeedback] = useState(null);
   const [scanFeedback, setScanFeedback] = useState(null);
+  const [activeScannedItemId, setActiveScannedItemId] = useState(null);
   const [highlightedItemId, setHighlightedItemId] = useState(null);
   const [pendingJump, setPendingJump] = useState(null);
   const highlightTimerRef = useRef(null);
+
+  const hasGroupedItems = useMemo(
+    () => items.some((it) => Boolean(it.grup)),
+    [items]
+  );
+
+  const jumlahGrup = normalizeJumlahGrup(
+    settings?.jumlah_grup ?? DEFAULT_JUMLAH_GRUP
+  );
+  const anchorGrup = Math.min(
+    jumlahGrup,
+    Math.max(1, parseGrupNomor(settings?.anchor_grup, 1))
+  );
+  const anchorDate = settings?.anchor_date || null;
+
+  const akhirPekan = isAkhirPekan(today);
+  const grupHariIni = useMemo(
+    () => hitungGrupHariIni(today, anchorDate, anchorGrup, jumlahGrup),
+    [today, anchorDate, anchorGrup, jumlahGrup]
+  );
+  const nextWorkday = useMemo(
+    () =>
+      akhirPekan
+        ? grupHariKerjaBerikutnya(today, anchorDate, anchorGrup, jumlahGrup)
+        : null,
+    [akhirPekan, today, anchorDate, anchorGrup, jumlahGrup]
+  );
 
   useEffect(() => {
     return () => {
@@ -337,6 +417,7 @@ export default function HariIniTab({
       setSearch('');
     }
 
+    setActiveScannedItemId(item.id);
     setScanFeedback({
       itemId: item.id,
       name: item.name,
@@ -360,23 +441,24 @@ export default function HariIniTab({
     setPendingJump({ itemId: item.id, seq: Date.now() });
   }
 
-  const { todayChecksByItem, priorityList, regularList, checkedCount } =
-    useMemo(() => {
-      const todayMap = new Map();
-      const latestPriorMap = new Map();
+  const categorized = useMemo(() => {
+    const todayMap = new Map();
+    const latestPriorMap = new Map();
 
-      for (const chk of checks) {
-        const dateStr = String(chk.check_date || '').slice(0, 10);
-        if (dateStr === today) {
-          todayMap.set(chk.item_id, chk);
-        } else if (dateStr < today) {
-          const existing = latestPriorMap.get(chk.item_id);
-          if (!existing || dateStr > String(existing.check_date).slice(0, 10)) {
-            latestPriorMap.set(chk.item_id, chk);
-          }
+    for (const chk of checks) {
+      const dateStr = String(chk.check_date || '').slice(0, 10);
+      if (dateStr === today) {
+        todayMap.set(chk.item_id, chk);
+      } else if (dateStr < today) {
+        const existing = latestPriorMap.get(chk.item_id);
+        if (!existing || dateStr > String(existing.check_date).slice(0, 10)) {
+          latestPriorMap.set(chk.item_id, chk);
         }
       }
+    }
 
+    // Mode tanpa grup: tampilkan semua item seperti sebelumnya
+    if (!hasGroupedItems) {
       const priorities = [];
       const regulars = [];
       let doneCount = 0;
@@ -413,9 +495,110 @@ export default function HariIniTab({
         todayChecksByItem: todayMap,
         priorityList: priorities,
         regularList: regulars,
-        checkedCount: doneCount,
+        todayGroupList: [],
+        tertinggalList: [],
+        checkedTodayList: [],
+        outsideList: [],
+        wajibTotal: items.length,
+        wajibCheckedCount: doneCount,
+        extraCheckedCount: 0,
       };
-    }, [items, checks, today]);
+    }
+
+    // Mode grup cek bergilir aktif
+    const priorities = [];
+    const todayGroups = [];
+    const tertinggals = [];
+    const checkedToday = [];
+    const outsides = [];
+    let wajibTotal = 0;
+    let wajibCheckedCount = 0;
+    let extraCheckedCount = 0;
+
+    for (const item of items) {
+      const todayChk = todayMap.get(item.id) || null;
+      const priorChk = latestPriorMap.get(item.id) || null;
+      const priorStatus = priorChk
+        ? getCheckStatus(
+            priorChk.phys_pkg,
+            priorChk.phys_frc,
+            priorChk.sys_pkg,
+            priorChk.sys_frc
+          )
+        : null;
+
+      const isPriority = Boolean(priorStatus?.hasDiff);
+      const isTodayGroup = Boolean(grupHariIni) && item.grup === grupHariIni;
+
+      let tertinggalInfo = null;
+      if (!isPriority && !isTodayGroup) {
+        if (priorChk) {
+          const lastDate = String(priorChk.check_date || '').slice(0, 10);
+          if (isTertinggal(lastDate, today, DEFAULT_BATAS_TERTINGGAL)) {
+            tertinggalInfo = {
+              neverChecked: false,
+              lastDate,
+              daysAgo: selisihHariKalender(lastDate, today),
+            };
+          }
+        } else if (item.created_at) {
+          const createdDate = String(item.created_at).slice(0, 10);
+          if (isTertinggal(createdDate, today, DEFAULT_BATAS_TERTINGGAL)) {
+            tertinggalInfo = {
+              neverChecked: true,
+              lastDate: null,
+              createdDate,
+              daysAgo: selisihHariKalender(createdDate, today),
+            };
+          }
+        }
+      }
+
+      const isMandatory = isPriority || isTodayGroup || Boolean(tertinggalInfo);
+
+      if (isMandatory) {
+        wajibTotal += 1;
+        if (todayChk) wajibCheckedCount += 1;
+      } else if (todayChk) {
+        extraCheckedCount += 1;
+      }
+
+      if (todayChk) {
+        checkedToday.push({
+          item,
+          todayCheck: todayChk,
+          isOutside: !isMandatory,
+        });
+        continue;
+      }
+
+      if (isPriority) {
+        priorities.push({
+          item,
+          priorInfo: { check: priorChk, status: priorStatus },
+        });
+      } else if (isTodayGroup) {
+        todayGroups.push({ item });
+      } else if (tertinggalInfo) {
+        tertinggals.push({ item, tertinggalInfo });
+      } else {
+        outsides.push({ item });
+      }
+    }
+
+    return {
+      todayChecksByItem: todayMap,
+      priorityList: priorities,
+      regularList: [],
+      todayGroupList: todayGroups,
+      tertinggalList: tertinggals,
+      checkedTodayList: checkedToday,
+      outsideList: outsides,
+      wajibTotal,
+      wajibCheckedCount,
+      extraCheckedCount,
+    };
+  }, [items, checks, today, hasGroupedItems, grupHariIni]);
 
   async function handleSaveCheck(item, physPkg, physFrc) {
     const res = await onUpsertCheck(item, today, physPkg, physFrc);
@@ -439,17 +622,83 @@ export default function HariIniTab({
     !query ||
     item.name.toLowerCase().includes(query) ||
     (item.code && item.code.toLowerCase().includes(query)) ||
+    (item.grup && item.grup.toLowerCase().includes(query)) ||
     (item.barcode && item.barcode.toLowerCase().includes(query));
 
-  const visiblePriorities = priorityList.filter((entry) =>
+  // Jika item hasil scan berasal dari luar daftar hari ini, tampilkan langsung di atas
+  const pinnedScannedOutsideEntry = useMemo(() => {
+    if (!hasGroupedItems || !activeScannedItemId) return null;
+
+    const fromOutside = categorized.outsideList.find(
+      (entry) => entry.item.id === activeScannedItemId
+    );
+    if (fromOutside) {
+      return {
+        item: fromOutside.item,
+        todayCheck: null,
+        isOutside: true,
+      };
+    }
+
+    const fromCheckedOutside = categorized.checkedTodayList.find(
+      (entry) => entry.isOutside && entry.item.id === activeScannedItemId
+    );
+    if (fromCheckedOutside) {
+      return fromCheckedOutside;
+    }
+
+    return null;
+  }, [
+    hasGroupedItems,
+    activeScannedItemId,
+    categorized.outsideList,
+    categorized.checkedTodayList,
+  ]);
+
+  const pinnedId = pinnedScannedOutsideEntry?.item.id || null;
+
+  const visiblePriorities = categorized.priorityList.filter((entry) =>
     matchesQuery(entry.item)
   );
-  const visibleRegulars = regularList.filter((entry) =>
+  const visibleRegulars = categorized.regularList.filter((entry) =>
     matchesQuery(entry.item)
+  );
+  const visibleTodayGroup = categorized.todayGroupList.filter((entry) =>
+    matchesQuery(entry.item)
+  );
+  const visibleTertinggal = categorized.tertinggalList.filter((entry) =>
+    matchesQuery(entry.item)
+  );
+  const visibleCheckedToday = categorized.checkedTodayList.filter(
+    (entry) => entry.item.id !== pinnedId && matchesQuery(entry.item)
   );
 
+  // Item di luar daftar hari ini hanya dirender saat dicari atau user memilih tampilkan semua
+  const shouldRenderOutside = query.length > 0 || showAllOutside;
+  const remainingOutsideList = categorized.outsideList.filter(
+    (entry) => entry.item.id !== pinnedId
+  );
+  const visibleOutside = shouldRenderOutside
+    ? remainingOutsideList.filter((entry) => matchesQuery(entry.item))
+    : [];
+
+  const showPinnedScanned =
+    pinnedScannedOutsideEntry && matchesQuery(pinnedScannedOutsideEntry.item);
+
   const progressPct =
-    items.length > 0 ? Math.round((checkedCount / items.length) * 100) : 0;
+    categorized.wajibTotal > 0
+      ? Math.round(
+          (categorized.wajibCheckedCount / categorized.wajibTotal) * 100
+        )
+      : 0;
+
+  const totalVisibleInGroupedMode =
+    (showPinnedScanned ? 1 : 0) +
+    visiblePriorities.length +
+    visibleTodayGroup.length +
+    visibleTertinggal.length +
+    visibleCheckedToday.length +
+    visibleOutside.length;
 
   return (
     <div className="stack-lg">
@@ -460,22 +709,86 @@ export default function HariIniTab({
             <h2 className="section-title">Cek Stok Hari Ini</h2>
           </div>
           <div className="summary-counter num">
-            <strong>{checkedCount}</strong>/{items.length}
+            <strong>{categorized.wajibCheckedCount}</strong>/
+            {categorized.wajibTotal}
           </div>
         </div>
-        <div className="progress-track" aria-hidden="true">
+
+        {hasGroupedItems && (
           <div
-            className="progress-fill"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-        <p className="muted-text">
-          {items.length === 0
-            ? 'Belum ada item yang terdaftar.'
-            : checkedCount === items.length
-              ? 'Mantap! Semua item hari ini sudah dicek. Masih bisa dikoreksi kalau ada perubahan.'
-              : `${items.length - checkedCount} item lagi belum dicek hari ini.`}
-        </p>
+            className={`grup-today-banner ${
+              akhirPekan ? 'grup-today-banner-weekend' : ''
+            }`}
+          >
+            {akhirPekan ? (
+              <span>
+                Hari ini libur (akhir pekan) — grup hari kerja berikutnya{' '}
+                <strong>{nextWorkday?.grup || 'G1'}</strong>
+                {nextWorkday?.tanggal && (
+                  <> ({formatDateID(nextWorkday.tanggal)})</>
+                )}
+              </span>
+            ) : (
+              <span className="grup-today-banner-row">
+                <span>Grup hari ini:</span>
+                <span className="grup-pill grup-pill-lg">
+                  {grupHariIni || 'G1'}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {(!hasGroupedItems || categorized.wajibTotal > 0) && (
+          <div className="progress-track" aria-hidden="true">
+            <div
+              className="progress-fill"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
+
+        {!hasGroupedItems ? (
+          <p className="muted-text">
+            {items.length === 0
+              ? 'Belum ada item yang terdaftar.'
+              : categorized.wajibCheckedCount === items.length
+                ? 'Mantap! Semua item hari ini sudah dicek. Masih bisa dikoreksi kalau ada perubahan.'
+                : `${items.length - categorized.wajibCheckedCount} item lagi belum dicek hari ini.`}
+          </p>
+        ) : (
+          <p className="muted-text">
+            {categorized.wajibTotal === 0
+              ? `Tidak ada item wajib dicek hari ini. Total seluruh item: ${items.length}.`
+              : categorized.wajibCheckedCount === categorized.wajibTotal
+                ? `Mantap! Semua ${categorized.wajibTotal} item daftar hari ini sudah dicek (total ${items.length} item).`
+                : `${categorized.wajibTotal - categorized.wajibCheckedCount} item lagi dari daftar hari ini (total ${items.length} item).`}
+            {categorized.extraCheckedCount > 0 && (
+              <>
+                {' '}
+                +{categorized.extraCheckedCount} item di luar daftar juga sudah
+                dicek hari ini.
+              </>
+            )}
+          </p>
+        )}
+
+        {!hasGroupedItems && items.length > 0 && (
+          <div className="grup-invite-box">
+            <p className="small-note">
+              <strong>Mau cek stok lebih ringan?</strong> Bagi item ke beberapa
+              grup di tab Item supaya tiap hari kerja cukup cek 1 grup secara
+              bergilir.
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={onGoToItems}
+            >
+              Buka Tab Item
+            </button>
+          </div>
+        )}
       </section>
 
       <BarcodeScanner
@@ -525,7 +838,10 @@ export default function HariIniTab({
             <button
               type="button"
               className="btn-inline-close"
-              onClick={() => setScanFeedback(null)}
+              onClick={() => {
+                setScanFeedback(null);
+                setActiveScannedItemId(null);
+              }}
             >
               Tutup
             </button>
@@ -567,12 +883,43 @@ export default function HariIniTab({
             <div className="field">
               <input
                 type="search"
-                placeholder="Cari item buat dicek..."
+                placeholder={
+                  hasGroupedItems
+                    ? 'Cari item apa saja (nama, kode, grup, barcode)...'
+                    : 'Cari item buat dicek...'
+                }
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 aria-label="Cari item hari ini"
               />
             </div>
+          )}
+
+          {showPinnedScanned && (
+            <section className="stack-sm">
+              <div className="section-head">
+                <h3 className="section-title">
+                  Hasil Scan (Di Luar Daftar Hari Ini)
+                </h3>
+              </div>
+              <CheckItemCard
+                key={pinnedScannedOutsideEntry.item.id}
+                item={pinnedScannedOutsideEntry.item}
+                todayCheck={pinnedScannedOutsideEntry.todayCheck}
+                priorInfo={null}
+                tertinggalInfo={null}
+                isOutside
+                onSave={handleSaveCheck}
+                isScanHighlighted={
+                  highlightedItemId === pinnedScannedOutsideEntry.item.id
+                }
+                scanHighlightMeta={
+                  scanFeedback?.itemId === pinnedScannedOutsideEntry.item.id
+                    ? scanFeedback
+                    : null
+                }
+              />
+            </section>
           )}
 
           {visiblePriorities.length > 0 && (
@@ -591,8 +938,12 @@ export default function HariIniTab({
                   <CheckItemCard
                     key={item.id}
                     item={item}
-                    todayCheck={todayChecksByItem.get(item.id) || null}
+                    todayCheck={
+                      categorized.todayChecksByItem.get(item.id) || null
+                    }
                     priorInfo={priorInfo}
+                    tertinggalInfo={null}
+                    isOutside={false}
                     onSave={handleSaveCheck}
                     isScanHighlighted={highlightedItemId === item.id}
                     scanHighlightMeta={
@@ -604,46 +955,219 @@ export default function HariIniTab({
             </section>
           )}
 
-          <section className="stack-sm">
-            <div className="section-head">
-              <h3 className="section-title">
-                {visiblePriorities.length > 0
-                  ? `Item Lainnya (${visibleRegulars.length})`
-                  : `Daftar Item (${visibleRegulars.length})`}
-              </h3>
-            </div>
+          {!hasGroupedItems ? (
+            <section className="stack-sm">
+              <div className="section-head">
+                <h3 className="section-title">
+                  {visiblePriorities.length > 0
+                    ? `Item Lainnya (${visibleRegulars.length})`
+                    : `Daftar Item (${visibleRegulars.length})`}
+                </h3>
+              </div>
 
-            {visibleRegulars.length === 0 && visiblePriorities.length === 0 ? (
-              <div className="card empty-state">
-                <p className="empty-title">Item nggak ketemu</p>
-                <p className="muted-text">
-                  Coba hapus atau ganti kata pencarianmu.
-                </p>
-              </div>
-            ) : visibleRegulars.length === 0 ? (
-              <div className="card empty-state">
-                <p className="muted-text">
-                  Semua item yang cocok sedang ada di daftar Prioritas cek ulang di atas.
-                </p>
-              </div>
-            ) : (
-              <div className="stack-sm">
-                {visibleRegulars.map(({ item, todayCheck }) => (
-                  <CheckItemCard
-                    key={item.id}
-                    item={item}
-                    todayCheck={todayCheck}
-                    priorInfo={null}
-                    onSave={handleSaveCheck}
-                    isScanHighlighted={highlightedItemId === item.id}
-                    scanHighlightMeta={
-                      scanFeedback?.itemId === item.id ? scanFeedback : null
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+              {visibleRegulars.length === 0 &&
+              visiblePriorities.length === 0 ? (
+                <div className="card empty-state">
+                  <p className="empty-title">Item nggak ketemu</p>
+                  <p className="muted-text">
+                    Coba hapus atau ganti kata pencarianmu.
+                  </p>
+                </div>
+              ) : visibleRegulars.length === 0 ? (
+                <div className="card empty-state">
+                  <p className="muted-text">
+                    Semua item yang cocok sedang ada di daftar Prioritas cek
+                    ulang di atas.
+                  </p>
+                </div>
+              ) : (
+                <div className="stack-sm">
+                  {visibleRegulars.map(({ item, todayCheck }) => (
+                    <CheckItemCard
+                      key={item.id}
+                      item={item}
+                      todayCheck={todayCheck}
+                      priorInfo={null}
+                      tertinggalInfo={null}
+                      isOutside={false}
+                      onSave={handleSaveCheck}
+                      isScanHighlighted={highlightedItemId === item.id}
+                      scanHighlightMeta={
+                        scanFeedback?.itemId === item.id ? scanFeedback : null
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : (
+            <>
+              {visibleTodayGroup.length > 0 && (
+                <section className="stack-sm">
+                  <div className="section-head">
+                    <h3 className="section-title">
+                      Grup Hari Ini: {grupHariIni} ({visibleTodayGroup.length})
+                    </h3>
+                  </div>
+                  <div className="stack-sm">
+                    {visibleTodayGroup.map(({ item }) => (
+                      <CheckItemCard
+                        key={item.id}
+                        item={item}
+                        todayCheck={null}
+                        priorInfo={null}
+                        tertinggalInfo={null}
+                        isOutside={false}
+                        onSave={handleSaveCheck}
+                        isScanHighlighted={highlightedItemId === item.id}
+                        scanHighlightMeta={
+                          scanFeedback?.itemId === item.id ? scanFeedback : null
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {visibleTertinggal.length > 0 && (
+                <section className="tertinggal-section stack-sm">
+                  <div className="section-head">
+                    <h3 className="section-title tertinggal-heading">
+                      Tertinggal &gt; {DEFAULT_BATAS_TERTINGGAL} hari (
+                      {visibleTertinggal.length})
+                    </h3>
+                  </div>
+                  <p className="muted-text">
+                    Item di luar grup hari ini yang belum dicek lebih dari{' '}
+                    {DEFAULT_BATAS_TERTINGGAL} hari.
+                  </p>
+                  <div className="stack-sm">
+                    {visibleTertinggal.map(({ item, tertinggalInfo }) => (
+                      <CheckItemCard
+                        key={item.id}
+                        item={item}
+                        todayCheck={null}
+                        priorInfo={null}
+                        tertinggalInfo={tertinggalInfo}
+                        isOutside={false}
+                        onSave={handleSaveCheck}
+                        isScanHighlighted={highlightedItemId === item.id}
+                        scanHighlightMeta={
+                          scanFeedback?.itemId === item.id ? scanFeedback : null
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {visibleCheckedToday.length > 0 && (
+                <section className="stack-sm">
+                  <div className="section-head">
+                    <h3 className="section-title">
+                      Sudah dicek hari ini ({visibleCheckedToday.length})
+                    </h3>
+                  </div>
+                  <div className="stack-sm">
+                    {visibleCheckedToday.map(
+                      ({ item, todayCheck, isOutside }) => (
+                        <CheckItemCard
+                          key={item.id}
+                          item={item}
+                          todayCheck={todayCheck}
+                          priorInfo={null}
+                          tertinggalInfo={null}
+                          isOutside={isOutside}
+                          onSave={handleSaveCheck}
+                          isScanHighlighted={highlightedItemId === item.id}
+                          scanHighlightMeta={
+                            scanFeedback?.itemId === item.id
+                              ? scanFeedback
+                              : null
+                          }
+                        />
+                      )
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {query.length > 0 && totalVisibleInGroupedMode === 0 && (
+                <div className="card empty-state">
+                  <p className="empty-title">Item nggak ketemu</p>
+                  <p className="muted-text">
+                    Coba hapus atau ganti kata pencarianmu.
+                  </p>
+                </div>
+              )}
+
+              {query.length === 0 &&
+                !showPinnedScanned &&
+                visiblePriorities.length === 0 &&
+                visibleTodayGroup.length === 0 &&
+                visibleTertinggal.length === 0 &&
+                visibleCheckedToday.length === 0 && (
+                  <div className="card empty-state">
+                    <p className="empty-title">
+                      {akhirPekan
+                        ? 'Hari ini akhir pekan (libur)'
+                        : 'Tidak ada item wajib di daftar hari ini'}
+                    </p>
+                    <p className="muted-text">
+                      {akhirPekan
+                        ? `Daftar grup tidak wajib di akhir pekan. Kamu tetap bisa scan barcode, cari item, atau buka semua item di bawah.`
+                        : `Belum ada item di grup ${grupHariIni} dan tidak ada item prioritas atau tertinggal.`}
+                    </p>
+                  </div>
+                )}
+
+              {shouldRenderOutside && visibleOutside.length > 0 && (
+                <section className="stack-sm">
+                  <div className="section-head">
+                    <h3 className="section-title">
+                      Item di luar daftar hari ini ({visibleOutside.length})
+                    </h3>
+                  </div>
+                  <div className="stack-sm">
+                    {visibleOutside.map(({ item }) => (
+                      <CheckItemCard
+                        key={item.id}
+                        item={item}
+                        todayCheck={null}
+                        priorInfo={null}
+                        tertinggalInfo={null}
+                        isOutside
+                        onSave={handleSaveCheck}
+                        isScanHighlighted={highlightedItemId === item.id}
+                        scanHighlightMeta={
+                          scanFeedback?.itemId === item.id ? scanFeedback : null
+                        }
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {query.length === 0 && remainingOutsideList.length > 0 && (
+                <div className="card outside-toggle-card stack-sm">
+                  <p className="muted-text small-note">
+                    {showAllOutside
+                      ? `Sedang menampilkan ${remainingOutsideList.length} item di luar daftar hari ini.`
+                      : `Ada ${remainingOutsideList.length} item lain di luar daftar hari ini yang disembunyikan biar halaman tetap ringan. Pakai pencarian, scan barcode, atau buka semua di bawah.`}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-block"
+                    onClick={() => setShowAllOutside((v) => !v)}
+                  >
+                    {showAllOutside
+                      ? 'Sembunyikan item di luar daftar'
+                      : `Tampilkan semua item (+${remainingOutsideList.length})`}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
     </div>
