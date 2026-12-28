@@ -464,6 +464,80 @@ class PdfDocBuilder {
     let dataRowIdx = 0;
 
     for (const row of rows) {
+      if (row.kind === 'note') {
+        const noteFontSize = 7.8;
+        const noteLineHeight = 10;
+        const usableW = Math.max(20, CONTENT_W - padX * 2);
+        const lines = wrapTextLines(
+          row.text ?? '',
+          usableW,
+          noteFontSize,
+          false,
+          3
+        );
+        const rowH = Math.max(17, lines.length * noteLineHeight + padY * 2 - 2);
+
+        this.ensureSpace(rowH, () => {
+          if (continuationTitle) {
+            this.drawText(
+              `${continuationTitle} (lanjutan)`,
+              MARGIN_X,
+              this.cursorY + 9,
+              {
+                size: 8.5,
+                bold: true,
+                color: COLORS.muted,
+              }
+            );
+            this.cursorY += 13;
+          }
+          this.drawTableHeader(columns);
+        });
+
+        this.drawRect(MARGIN_X, this.cursorY, CONTENT_W, rowH, {
+          fill: COLORS.cardBg,
+        });
+        this.drawLine(
+          MARGIN_X,
+          this.cursorY + rowH,
+          MARGIN_X + CONTENT_W,
+          this.cursorY + rowH,
+          { color: COLORS.ruleDark, width: 0.5 }
+        );
+        this.drawLine(MARGIN_X, this.cursorY, MARGIN_X, this.cursorY + rowH, {
+          color: COLORS.rule,
+          width: 0.4,
+        });
+        this.drawLine(
+          MARGIN_X + CONTENT_W,
+          this.cursorY,
+          MARGIN_X + CONTENT_W,
+          this.cursorY + rowH,
+          { color: COLORS.rule, width: 0.4 }
+        );
+
+        const blockH = lines.length * noteLineHeight;
+        const startBaseline =
+          this.cursorY + (rowH - blockH) / 2 + noteFontSize * 0.85;
+
+        for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+          this.drawText(
+            lines[lineIdx],
+            MARGIN_X + padX,
+            startBaseline + lineIdx * noteLineHeight,
+            {
+              size: noteFontSize,
+              bold: false,
+              color: COLORS.inkSoft,
+              align: 'left',
+            }
+          );
+        }
+
+        this.cursorY += rowH;
+        continue;
+      }
+
       const isTotal = row.kind === 'total';
       const isSubtotal = row.kind === 'subtotal';
       const rowBold = Boolean(row.bold || isTotal || isSubtotal);
@@ -987,6 +1061,12 @@ export function buildLaporanPdfBytes(model) {
           String(group.totalFrc),
         ],
       });
+      if (group.catatan) {
+        lsRows.push({
+          kind: 'note',
+          text: `Catatan (${group.lsLabel}): ${group.catatan}`,
+        });
+      }
     }
 
     lsRows.push({

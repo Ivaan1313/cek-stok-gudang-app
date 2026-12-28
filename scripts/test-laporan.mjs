@@ -447,4 +447,107 @@ test('rentang kosong & generator PDF multi-halaman menghasilkan binary PDF 1.4 v
   assert.ok(pdfText.includes('...'), 'Nama item sangat panjang harus terpotong rapi dengan ellipsis');
 });
 
+// 7. Catatan turun barang ikut di model laporan, CSV, dan PDF tanpa merusak subtotal; foto tidak masuk PDF
+test('catatan turun barang per LS muncul di model, CSV, dan PDF tanpa merusak subtotal dan tanpa foto di PDF', () => {
+  const turunBarang = [
+    {
+      id: 'cn1',
+      item_name: 'Biskuit Contoh 1',
+      qty_pkg: 6,
+      qty_frc: 2,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-NOTE-01',
+      note_date: '2026-05-12',
+      catatan: 'Toko tutup; barang dititip "gudang" belakang',
+      foto_path: 'uid-syn/1715000000-bukti.jpg',
+    },
+    {
+      id: 'cn2',
+      item_name: 'Biskuit Contoh 2',
+      qty_pkg: 4,
+      qty_frc: 3,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-NOTE-01',
+      note_date: '2026-05-12',
+      catatan: 'Toko tutup; barang dititip "gudang" belakang',
+      foto_path: 'uid-syn/1715000000-bukti.jpg',
+    },
+    {
+      id: 'cn3',
+      item_name: 'Minuman Contoh 3',
+      qty_pkg: 2,
+      qty_frc: 1,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-NOTE-02',
+      note_date: '2026-05-13',
+      catatan: null,
+      foto_path: null,
+    },
+  ];
+
+  const model = buildLaporanModel({
+    checks: [],
+    items: [],
+    turunBarang,
+    startDate: '2026-05-11',
+    endDate: '2026-05-15',
+    today: '2026-05-15',
+  });
+
+  // Model membawa catatan per LS dan subtotal tetap akurat
+  assert.equal(model.turunPerLs.length, 2);
+  assert.equal(
+    model.turunPerLs[0].catatan,
+    'Toko tutup; barang dititip "gudang" belakang'
+  );
+  assert.equal(model.turunPerLs[0].totalPkg, 10);
+  assert.equal(model.turunPerLs[0].totalFrc, 5);
+  assert.equal(model.turunPerLs[1].catatan, '');
+  assert.equal(model.turunPerLs[1].totalPkg, 2);
+  assert.equal(model.turunPerLs[1].totalFrc, 1);
+  assert.deepEqual(model.turunTotal, {
+    lsCount: 2,
+    rowCount: 3,
+    itemCount: 3,
+    totalPkg: 12,
+    totalFrc: 6,
+  });
+
+  // CSV menampilkan kolom Catatan dengan quoting aman dan tidak merusak subtotal
+  const csv = buildLaporanCsv(model);
+  assert.ok(
+    csv.includes('Tanggal;Nomor LS;Pengirim;Nama Item;Qty PKG;Qty FRC;Catatan'),
+    'Header CSV rincian per LS harus menyertakan kolom Catatan'
+  );
+  assert.ok(
+    csv.includes('"Toko tutup; barang dititip ""gudang"" belakang"'),
+    'Catatan di CSV harus di-escape dengan benar'
+  );
+  assert.ok(
+    csv.includes(
+      ';Subtotal LS-NOTE-01;Ekspedisi Contoh;2 baris;10;5;"Toko tutup; barang dititip ""gudang"" belakang"'
+    ),
+    'Subtotal LS di CSV harus tetap utuh dan menyertakan catatan grup'
+  );
+  assert.ok(
+    csv.includes(';TOTAL KESELURUHAN;2 LS;3 baris;12;6;'),
+    'Total keseluruhan CSV harus tetap utuh'
+  );
+
+  // PDF menampilkan catatan per LS, valid PDF 1.4, dan tidak menyertakan foto_path
+  const pdfBytes = buildLaporanPdfBytes(model);
+  const pdfStr = Buffer.from(pdfBytes).toString('latin1');
+  assert.ok(pdfStr.startsWith('%PDF-1.4'));
+  assert.ok(pdfStr.trimEnd().endsWith('%%EOF'));
+  assert.ok(
+    pdfStr.includes('Catatan \\(LS-NOTE-01\\): Toko tutup; barang dititip "gudang" belakang'),
+    'Catatan LS harus tampil di bagian Rincian per LS pada PDF'
+  );
+  assert.equal(
+    pdfStr.includes('uid-syn/1715000000-bukti.jpg'),
+    false,
+    'Foto path tidak boleh masuk ke PDF'
+  );
+});
+
 console.log(`Semua ${passed} uji laporan (model, CSV, PDF) lolos!`);

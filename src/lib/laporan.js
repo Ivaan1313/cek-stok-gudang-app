@@ -248,6 +248,7 @@ export function buildLaporanModel({
           itemName: String(n.item_name ?? '').trim() || '-',
           qtyPkg: toCleanZero(n.qty_pkg),
           qtyFrc: toCleanZero(n.qty_frc),
+          catatan: String(n.catatan ?? '').trim(),
           _index: index,
         }))
         .sort((a, b) => {
@@ -269,6 +270,8 @@ export function buildLaporanModel({
         hasLsNumber: group.hasLsNumber,
         sender: group.sender,
         senderLabel,
+        catatan: group.catatan || '',
+        catatanList: Array.isArray(group.catatanList) ? group.catatanList : [],
         notes: sortedNotes,
         itemCount: totals.itemCount,
         totalPkg: toCleanZero(totals.totalPkg),

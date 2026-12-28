@@ -165,6 +165,9 @@ export function validateTurunBarangBatch(rows, header = {}, today = '') {
   const cleanDate =
     String(header?.noteDate ?? header?.note_date ?? '').trim() ||
     String(today ?? '').trim();
+  const cleanCatatan = String(header?.catatan ?? '').trim() || null;
+  const cleanFotoPath =
+    String(header?.fotoPath ?? header?.foto_path ?? '').trim() || null;
 
   const rowErrors = {};
   const invalidRows = [];
@@ -199,6 +202,8 @@ export function validateTurunBarangBatch(rows, header = {}, today = '') {
         sender: cleanSender,
         ls_number: cleanLs,
         note_date: cleanDate,
+        catatan: cleanCatatan,
+        foto_path: cleanFotoPath,
       });
       totalPkg += res.pkg;
       totalFrc += res.frc;
@@ -289,6 +294,9 @@ export function groupTurunBarangNotes(notes) {
         itemCount: 0,
         totalPkg: 0,
         totalFrc: 0,
+        catatan: '',
+        catatanList: [],
+        fotoPath: null,
       };
       groupMap.set(key, group);
     }
@@ -302,6 +310,30 @@ export function groupTurunBarangNotes(notes) {
     group.itemCount = totals.itemCount;
     group.totalPkg = totals.totalPkg;
     group.totalFrc = totals.totalFrc;
+
+    const seenCatatan = new Set();
+    const catatanList = [];
+    let firstFotoPath = null;
+
+    for (const note of group.notes) {
+      const noteCatatan = String(note?.catatan ?? '').trim();
+      if (noteCatatan && !seenCatatan.has(noteCatatan)) {
+        seenCatatan.add(noteCatatan);
+        catatanList.push(noteCatatan);
+      }
+
+      if (!firstFotoPath) {
+        const rawFoto = String(note?.foto_path ?? note?.fotoPath ?? '').trim();
+        if (rawFoto) {
+          firstFotoPath = rawFoto;
+        }
+      }
+    }
+
+    group.catatanList = catatanList;
+    group.catatan = catatanList.join('; ');
+    group.fotoPath = firstFotoPath;
+
     groups.push(group);
   }
 

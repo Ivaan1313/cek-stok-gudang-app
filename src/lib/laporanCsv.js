@@ -162,7 +162,15 @@ export function buildLaporanCsv(model) {
   // Bagian 2b: Turun Barang - Rincian per LS
   lines.push(rowToCsv(['TURUN BARANG - RINCIAN PER LS']));
   lines.push(
-    rowToCsv(['Tanggal', 'Nomor LS', 'Pengirim', 'Nama Item', 'Qty PKG', 'Qty FRC'])
+    rowToCsv([
+      'Tanggal',
+      'Nomor LS',
+      'Pengirim',
+      'Nama Item',
+      'Qty PKG',
+      'Qty FRC',
+      'Catatan',
+    ])
   );
 
   if (turunPerLs.length === 0) {
@@ -180,6 +188,7 @@ export function buildLaporanCsv(model) {
             note.itemName,
             note.qtyPkg,
             note.qtyFrc,
+            note.catatan || '',
           ])
         );
       }
@@ -191,6 +200,7 @@ export function buildLaporanCsv(model) {
           `${group.itemCount} baris`,
           group.totalPkg,
           group.totalFrc,
+          group.catatan || '',
         ])
       );
     }
@@ -202,6 +212,7 @@ export function buildLaporanCsv(model) {
         `${turunTotal.rowCount} baris`,
         turunTotal.totalPkg,
         turunTotal.totalFrc,
+        '',
       ])
     );
   }

@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDateID,
   formatPkgFrc,
   getItemOut,
   parseNonNegInt,
 } from '../lib/format';
+import { compressImageToJpeg, formatFileSizeID } from '../lib/imageCompress';
 import {
   findExistingDraftIndex,
   getHeaderWarnings,
@@ -18,6 +19,193 @@ import CollapsibleSection from './CollapsibleSection';
 
 const COLLAPSE_STORAGE_KEY = 'cek-stok:collapse:turun-barang';
 
+function CameraIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  );
+}
+
+function GroupFotoPreview({
+  fotoPath,
+  lsLabel,
+  entry,
+  onEnsureLoad,
+  onRetry,
+  onImgError,
+  onOpen,
+}) {
+  useEffect(() => {
+    if (fotoPath) {
+      onEnsureLoad(fotoPath);
+    }
+  }, [fotoPath, onEnsureLoad]);
+
+  if (!entry || entry.status === 'loading') {
+    return (
+      <div className="tb-foto-placeholder" role="status">
+        <span className="muted-text small-note">Memuat foto bukti…</span>
+      </div>
+    );
+  }
+
+  if (entry.status === 'error' || !entry.url) {
+    return (
+      <div className="tb-foto-placeholder tb-foto-placeholder-error">
+        <span className="small-note">Foto bukti tidak dapat dimuat.</span>
+        <button
+          type="button"
+          className="btn btn-secondary tb-foto-retry-btn"
+          onClick={() => onRetry(fotoPath)}
+        >
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="tb-group-foto-btn"
+      onClick={() => onOpen(entry.url)}
+      aria-label={`Buka foto bukti ${lsLabel}`}
+    >
+      <img
+        src={entry.url}
+        alt={`Foto bukti ${lsLabel}`}
+        width={60}
+        height={60}
+        loading="lazy"
+        className="tb-photo-thumb-img"
+        onError={() => onImgError(fotoPath)}
+      />
+      <span className="tb-group-foto-caption">
+        <span className="tb-group-foto-title">Foto Bukti</span>
+        <span className="muted-text small-note">Ketuk untuk perbesar</span>
+      </span>
+    </button>
+  );
+}
+
+function FotoLightboxModal({ photo, onClose }) {
+  const closeBtnRef = useRef(null);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photo?.url]);
+
+  useEffect(() => {
+    if (!photo) return undefined;
+
+    const prevOverflow = document.body.style.overflow;
+    const prevFocused = document.activeElement;
+    document.body.style.overflow = 'hidden';
+
+    if (closeBtnRef.current) {
+      try {
+        closeBtnRef.current.focus({ preventScroll: true });
+      } catch {
+        closeBtnRef.current.focus();
+      }
+    }
+
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+      if (prevFocused && typeof prevFocused.focus === 'function') {
+        try {
+          prevFocused.focus({ preventScroll: true });
+        } catch {
+          // abaikan bila elemen fokus sebelumnya sudah hilang
+        }
+      }
+    };
+  }, [photo, onClose]);
+
+  if (!photo) return null;
+
+  return (
+    <div
+      className="tb-photo-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tb-photo-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="tb-photo-modal stack-sm">
+        <div className="tb-photo-modal-head">
+          <div className="tb-photo-modal-ident">
+            <h3 id="tb-photo-modal-title" className="tb-photo-modal-title">
+              {photo.title || 'Foto Bukti'}
+            </h3>
+            {photo.subtitle && (
+              <p className="muted-text small-note">{photo.subtitle}</p>
+            )}
+          </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="btn btn-primary tb-photo-modal-close"
+            onClick={onClose}
+          >
+            Tutup
+          </button>
+        </div>
+
+        <div className="tb-photo-modal-stage">
+          {imgFailed ? (
+            <div className="tb-photo-modal-fallback">
+              <p className="muted-text">
+                Foto tidak dapat ditampilkan. Tutup lalu coba muat ulang.
+              </p>
+            </div>
+          ) : (
+            <img
+              src={photo.url}
+              alt={`Foto bukti ${photo.title || 'turun barang'}`}
+              className="tb-photo-modal-img"
+              onError={() => setImgFailed(true)}
+            />
+          )}
+        </div>
+
+        {photo.catatan && (
+          <div className="tb-group-note">
+            <span className="tb-group-note-label">Catatan</span>
+            <p className="tb-group-note-text">{photo.catatan}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function TurunBarangTab({
   items = [],
   notes = [],
@@ -26,11 +214,19 @@ export default function TurunBarangTab({
   onAddNotes,
   onDeleteNote,
   onLinkBarcode,
+  onUploadFoto,
+  onGetFotoUrl,
 }) {
-  // Header form (dipertahankan sesudah simpan berhasil)
+  // Header form (Nomor LS, pengirim, tanggal dipertahankan sesudah simpan berhasil)
   const [lsNumber, setLsNumber] = useState('');
   const [sender, setSender] = useState('');
   const [noteDate, setNoteDate] = useState(today);
+  const [catatan, setCatatan] = useState('');
+
+  // State foto bukti draft (opsional)
+  const [photoDraft, setPhotoDraft] = useState(null);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [photoError, setPhotoError] = useState('');
 
   // Input tambah item manual
   const [manualItemName, setManualItemName] = useState('');
@@ -45,9 +241,10 @@ export default function TurunBarangTab({
   const [highlightedRow, setHighlightedRow] = useState(null);
   const [pendingFocus, setPendingFocus] = useState(null);
 
-  // State simpan batch
-  const [saving, setSaving] = useState(false);
+  // State simpan batch ('uploading' | 'saving' | null)
+  const [savingStage, setSavingStage] = useState(null);
   const [formError, setFormError] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
 
   // State hapus riwayat (inline confirmation)
@@ -55,14 +252,39 @@ export default function TurunBarangTab({
   const [deletingId, setDeletingId] = useState(null);
   const [listError, setListError] = useState('');
 
+  // Cache signed URL foto riwayat (dimuat malas per grup) & modal foto besar
+  const [signedUrlMap, setSignedUrlMap] = useState({});
+  const [activePhotoModal, setActivePhotoModal] = useState(null);
+
+  const saving = savingStage !== null;
   const collapse = useSessionCollapseMap(COLLAPSE_STORAGE_KEY);
 
   const formSectionRef = useRef(null);
   const lsInputRef = useRef(null);
+  const photoInputRef = useRef(null);
+  const photoPreviewUrlRef = useRef(null);
+  const mountedRef = useRef(true);
+  const inFlightFotoRef = useRef(new Set());
+  const signedUrlMapRef = useRef(signedUrlMap);
   const draftSeqRef = useRef(0);
   const focusSeqRef = useRef(0);
   const rowRefs = useRef(new Map());
   const pkgInputRefs = useRef(new Map());
+
+  useEffect(() => {
+    signedUrlMapRef.current = signedUrlMap;
+  }, [signedUrlMap]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (photoPreviewUrlRef.current) {
+        URL.revokeObjectURL(photoPreviewUrlRef.current);
+        photoPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Fokus otomatis & scroll ke baris item (baru ditambah / sudah ada / error)
   useEffect(() => {
@@ -112,6 +334,87 @@ export default function TurunBarangTab({
     return () => clearTimeout(timer);
   }, [highlightedRow]);
 
+  const loadSignedUrl = useCallback(
+    async (fotoPath, { force = false } = {}) => {
+      const cleanPath = String(fotoPath ?? '').trim();
+      if (!cleanPath || !onGetFotoUrl) return;
+
+      const existing = signedUrlMapRef.current[cleanPath];
+      if (
+        !force &&
+        existing &&
+        (existing.status === 'ready' || existing.status === 'loading')
+      ) {
+        return;
+      }
+      if (inFlightFotoRef.current.has(cleanPath)) return;
+
+      inFlightFotoRef.current.add(cleanPath);
+      setSignedUrlMap((prev) => ({
+        ...prev,
+        [cleanPath]: { status: 'loading' },
+      }));
+
+      try {
+        const res = await onGetFotoUrl(cleanPath);
+        if (!mountedRef.current) return;
+
+        if (res?.signedUrl) {
+          setSignedUrlMap((prev) => ({
+            ...prev,
+            [cleanPath]: { status: 'ready', url: res.signedUrl },
+          }));
+        } else {
+          setSignedUrlMap((prev) => ({
+            ...prev,
+            [cleanPath]: {
+              status: 'error',
+              error: res?.error || 'Gagal memuat foto bukti.',
+            },
+          }));
+        }
+      } catch {
+        if (!mountedRef.current) return;
+        setSignedUrlMap((prev) => ({
+          ...prev,
+          [cleanPath]: {
+            status: 'error',
+            error: 'Gagal memuat foto bukti.',
+          },
+        }));
+      } finally {
+        inFlightFotoRef.current.delete(cleanPath);
+      }
+    },
+    [onGetFotoUrl]
+  );
+
+  const handleEnsureSignedUrl = useCallback(
+    (fotoPath) => {
+      loadSignedUrl(fotoPath, { force: false });
+    },
+    [loadSignedUrl]
+  );
+
+  const handleRetrySignedUrl = useCallback(
+    (fotoPath) => {
+      loadSignedUrl(fotoPath, { force: true });
+    },
+    [loadSignedUrl]
+  );
+
+  const handleSignedImageError = useCallback((fotoPath) => {
+    const cleanPath = String(fotoPath ?? '').trim();
+    if (!cleanPath) return;
+    setSignedUrlMap((prev) => ({
+      ...prev,
+      [cleanPath]: {
+        status: 'error',
+        error: 'Foto tidak dapat ditampilkan.',
+      },
+    }));
+  }, []);
+
   const datalistOptions = useMemo(() => {
     const seen = new Set();
     const list = [];
@@ -153,6 +456,66 @@ export default function TurunBarangTab({
 
   const groupedNotes = useMemo(() => groupTurunBarangNotes(notes), [notes]);
 
+  function replacePhotoDraft(nextDraft) {
+    if (photoPreviewUrlRef.current) {
+      URL.revokeObjectURL(photoPreviewUrlRef.current);
+      photoPreviewUrlRef.current = null;
+    }
+    if (nextDraft?.previewUrl) {
+      photoPreviewUrlRef.current = nextDraft.previewUrl;
+    }
+    setPhotoDraft(nextDraft);
+  }
+
+  function handleTriggerPhotoPicker() {
+    if (saving || photoProcessing) return;
+    setPhotoError('');
+    if (photoInputRef.current) {
+      photoInputRef.current.value = '';
+      photoInputRef.current.click();
+    }
+  }
+
+  async function handlePhotoFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoError('');
+    setUploadError('');
+    setFormError('');
+    setFormSuccess('');
+    setPhotoProcessing(true);
+
+    try {
+      const compressed = await compressImageToJpeg(file);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(compressed.previewUrl);
+        return;
+      }
+      replacePhotoDraft({
+        ...compressed,
+        uploadedPath: null,
+      });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setPhotoError(
+        err?.message || 'Gagal memproses foto. Coba pilih foto lain.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setPhotoProcessing(false);
+      }
+    }
+  }
+
+  function handleRemovePhotoDraft() {
+    if (saving || photoProcessing) return;
+    replacePhotoDraft(null);
+    setPhotoError('');
+    setUploadError('');
+  }
+
   function handleJumpToLsForm() {
     if (formSectionRef.current) {
       formSectionRef.current.scrollIntoView({
@@ -181,6 +544,7 @@ export default function TurunBarangTab({
     if (!cleanName) return;
 
     setFormError('');
+    setUploadError('');
     setFormSuccess('');
     setManualError('');
 
@@ -331,26 +695,31 @@ export default function TurunBarangTab({
     setFormError('');
   }
 
-  async function handleSaveAll() {
+  async function handleSaveAll(options = {}) {
+    const skipPhoto = Boolean(options?.skipPhoto);
     setFormError('');
+    setUploadError('');
     setFormSuccess('');
 
-    const validation = validateTurunBarangBatch(
+    // Validasi item & header dulu sebelum upload foto agar tidak ada upload sia-sia
+    const preValidation = validateTurunBarangBatch(
       draftItems,
       {
         lsNumber,
         sender,
         noteDate,
+        catatan,
+        fotoPath: null,
       },
       today
     );
 
-    if (!validation.ok) {
-      setRowErrors(validation.rowErrors);
-      setFormError(validation.error);
+    if (!preValidation.ok) {
+      setRowErrors(preValidation.rowErrors);
+      setFormError(preValidation.error);
 
-      if (validation.invalidRows.length > 0) {
-        const firstBadKey = validation.invalidRows[0].key;
+      if (preValidation.invalidRows.length > 0) {
+        const firstBadKey = preValidation.invalidRows[0].key;
         const seq = ++focusSeqRef.current;
         setPendingFocus({ key: firstBadKey, select: true, seq });
       }
@@ -363,9 +732,61 @@ export default function TurunBarangTab({
     }
 
     setRowErrors({});
-    setSaving(true);
-    const result = await onAddNotes(validation.payloads);
-    setSaving(false);
+
+    let resolvedFotoPath = null;
+    const hadPendingPhoto = Boolean(photoDraft?.blob);
+
+    if (!skipPhoto && hadPendingPhoto) {
+      if (photoDraft.uploadedPath) {
+        resolvedFotoPath = photoDraft.uploadedPath;
+      } else {
+        if (!onUploadFoto) {
+          setUploadError('Handler upload foto belum terhubung.');
+          return;
+        }
+
+        setSavingStage('uploading');
+        const uploadRes = await onUploadFoto(photoDraft.blob);
+
+        if (!mountedRef.current) return;
+
+        if (uploadRes?.error || !uploadRes?.path) {
+          setSavingStage(null);
+          setUploadError(
+            uploadRes?.error || 'Upload foto bukti gagal karena gangguan jaringan.'
+          );
+          return;
+        }
+
+        resolvedFotoPath = uploadRes.path;
+        setPhotoDraft((prev) =>
+          prev ? { ...prev, uploadedPath: resolvedFotoPath } : prev
+        );
+      }
+    }
+
+    const finalValidation = validateTurunBarangBatch(
+      draftItems,
+      {
+        lsNumber,
+        sender,
+        noteDate,
+        catatan,
+        fotoPath: resolvedFotoPath,
+      },
+      today
+    );
+
+    if (!finalValidation.ok) {
+      setSavingStage(null);
+      setFormError(finalValidation.error);
+      return;
+    }
+
+    setSavingStage('saving');
+    const result = await onAddNotes(finalValidation.payloads);
+    if (!mountedRef.current) return;
+    setSavingStage(null);
 
     if (result?.error) {
       setFormError(result.error);
@@ -376,15 +797,25 @@ export default function TurunBarangTab({
     setRowErrors({});
     setManualItemName('');
     setManualError('');
+    setCatatan('');
+    setPhotoError('');
+    setUploadError('');
+    replacePhotoDraft(null);
     setItemBanner(null);
     setHighlightedRow(null);
 
     const cleanLs = lsNumber.trim();
     const lsPart = cleanLs ? ` (${cleanLs})` : '';
+    const photoNote =
+      skipPhoto && hadPendingPhoto
+        ? ' (tanpa foto)'
+        : resolvedFotoPath
+          ? ' + foto bukti'
+          : '';
     setFormSuccess(
-      `${validation.totals.itemCount} item${lsPart} tersimpan · Total ${formatPkgFrc(
-        validation.totals.totalPkg,
-        validation.totals.totalFrc
+      `${finalValidation.totals.itemCount} item${lsPart} tersimpan${photoNote} · Total ${formatPkgFrc(
+        finalValidation.totals.totalPkg,
+        finalValidation.totals.totalFrc
       )}.`
     );
   }
@@ -410,6 +841,15 @@ export default function TurunBarangTab({
   ]
     .filter(Boolean)
     .join(' · ');
+
+  const saveButtonText =
+    savingStage === 'uploading'
+      ? 'Mengupload foto…'
+      : savingStage === 'saving'
+        ? 'Menyimpan…'
+        : draftItems.length > 0
+          ? `Simpan Semua (${draftItems.length} item)`
+          : 'Simpan Semua';
 
   return (
     <div className="tab-view">
@@ -448,8 +888,8 @@ export default function TurunBarangTab({
               <button
                 type="button"
                 className="btn btn-primary btn-compact-inline num"
-                onClick={handleSaveAll}
-                disabled={saving}
+                onClick={() => handleSaveAll({ skipPhoto: false })}
+                disabled={saving || photoProcessing}
               >
                 {saving ? '…' : `Simpan (${draftItems.length})`}
               </button>
@@ -458,7 +898,7 @@ export default function TurunBarangTab({
         </div>
       </div>
 
-      {/* Form header LS/pengirim/tanggal ringkas + daftar item terpilih */}
+      {/* Form header LS/pengirim/tanggal ringkas + catatan & foto opsional + daftar item terpilih */}
       <section
         ref={formSectionRef}
         className="card tb-form-card stack-sm"
@@ -502,6 +942,110 @@ export default function TurunBarangTab({
             disabled={saving}
             autoComplete="off"
           />
+        </div>
+
+        <div className="field">
+          <label htmlFor="tb-catatan">
+            Catatan <span className="field-optional">(opsional)</span>
+          </label>
+          <textarea
+            id="tb-catatan"
+            rows={2}
+            className="tb-note-textarea"
+            placeholder="toko tutup / barang rusak / kurang naik"
+            value={catatan}
+            onChange={(e) => setCatatan(e.target.value)}
+            disabled={saving}
+          />
+        </div>
+
+        <div className="field tb-photo-field">
+          <label htmlFor="tb-foto-input">
+            Foto Bukti <span className="field-optional">(opsional)</span>
+          </label>
+          <input
+            ref={photoInputRef}
+            id="tb-foto-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only-input"
+            onChange={handlePhotoFileChange}
+            disabled={saving || photoProcessing}
+          />
+
+          {!photoDraft ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-block tb-photo-pick-btn"
+              onClick={handleTriggerPhotoPicker}
+              disabled={saving || photoProcessing}
+            >
+              <CameraIcon />
+              <span>
+                {photoProcessing
+                  ? 'Memproses foto…'
+                  : 'Pilih / Ambil Foto Bukti'}
+              </span>
+            </button>
+          ) : (
+            <div className="tb-photo-preview-card">
+              <button
+                type="button"
+                className="tb-photo-thumb-trigger"
+                onClick={() =>
+                  setActivePhotoModal({
+                    url: photoDraft.previewUrl,
+                    title: lsNumber.trim() || 'Pratinjau Foto Bukti',
+                    subtitle: `${formatFileSizeID(photoDraft.sizeBytes)} · ${photoDraft.width}×${photoDraft.height} px`,
+                    catatan: catatan.trim(),
+                  })
+                }
+                aria-label="Perbesar pratinjau foto bukti"
+                disabled={saving}
+              >
+                <img
+                  src={photoDraft.previewUrl}
+                  alt="Pratinjau foto bukti turun barang"
+                  width={68}
+                  height={68}
+                  className="tb-photo-thumb-img"
+                />
+              </button>
+
+              <div className="tb-photo-meta">
+                <span className="tb-photo-status">Foto siap diupload</span>
+                <span className="muted-text small-note num">
+                  {formatFileSizeID(photoDraft.sizeBytes)} · {photoDraft.width}×
+                  {photoDraft.height}
+                </span>
+                <div className="tb-photo-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary tb-photo-action-btn"
+                    onClick={handleTriggerPhotoPicker}
+                    disabled={saving || photoProcessing}
+                  >
+                    {photoProcessing ? 'Memproses…' : 'Ganti'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline tb-photo-action-btn"
+                    onClick={handleRemovePhotoDraft}
+                    disabled={saving || photoProcessing}
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {photoError && (
+            <div className="alert alert-error" role="alert">
+              {photoError}
+            </div>
+          )}
         </div>
 
         <hr className="tb-divider" />
@@ -763,6 +1307,40 @@ export default function TurunBarangTab({
           </div>
         )}
 
+        {uploadError && (
+          <div
+            className="alert alert-error tb-upload-error-panel stack-xs"
+            role="alert"
+          >
+            <div className="stack-xs">
+              <strong>Foto bukti gagal diupload. Item belum tersimpan.</strong>
+              <p className="small-note">
+                Daftar item dan catatan kamu masih aman di form. Kamu bisa coba
+                upload lagi atau langsung simpan tanpa foto.
+              </p>
+              <p className="small-note tb-upload-error-detail">{uploadError}</p>
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleSaveAll({ skipPhoto: false })}
+                disabled={saving || photoProcessing}
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleSaveAll({ skipPhoto: true })}
+                disabled={saving || photoProcessing}
+              >
+                Simpan Tanpa Foto
+              </button>
+            </div>
+          </div>
+        )}
+
         {formError && (
           <div className="alert alert-error" role="alert">
             {formError}
@@ -785,14 +1363,10 @@ export default function TurunBarangTab({
         <button
           type="button"
           className="btn btn-primary btn-block"
-          onClick={handleSaveAll}
-          disabled={saving}
+          onClick={() => handleSaveAll({ skipPhoto: false })}
+          disabled={saving || photoProcessing}
         >
-          {saving
-            ? 'Menyimpan…'
-            : draftItems.length > 0
-              ? `Simpan Semua (${draftItems.length} item)`
-              : 'Simpan Semua'}
+          {saveButtonText}
         </button>
       </section>
 
@@ -831,9 +1405,16 @@ export default function TurunBarangTab({
             {groupedNotes.map((group, idx) => {
               const defaultOpen = idx === 0;
               const isOpen = collapse.getOpen(group.key, defaultOpen);
-              const groupSubtitle = [
+              const groupBaseSubtitle = [
                 formatDateID(group.noteDate),
                 group.sender || null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              const groupSubtitle = [
+                groupBaseSubtitle,
+                group.fotoPath ? 'Foto' : null,
+                group.catatan ? 'Catatan' : null,
               ]
                 .filter(Boolean)
                 .join(' · ');
@@ -853,6 +1434,36 @@ export default function TurunBarangTab({
                   open={isOpen}
                   onToggle={() => collapse.toggle(group.key, isOpen)}
                 >
+                  {(group.catatan || group.fotoPath) && (
+                    <div className="tb-group-meta stack-xs">
+                      {group.catatan && (
+                        <div className="tb-group-note">
+                          <span className="tb-group-note-label">Catatan</span>
+                          <p className="tb-group-note-text">{group.catatan}</p>
+                        </div>
+                      )}
+
+                      {group.fotoPath && (
+                        <GroupFotoPreview
+                          fotoPath={group.fotoPath}
+                          lsLabel={group.lsLabel}
+                          entry={signedUrlMap[group.fotoPath]}
+                          onEnsureLoad={handleEnsureSignedUrl}
+                          onRetry={handleRetrySignedUrl}
+                          onImgError={handleSignedImageError}
+                          onOpen={(url) =>
+                            setActivePhotoModal({
+                              url,
+                              title: group.lsLabel,
+                              subtitle: groupBaseSubtitle,
+                              catatan: group.catatan,
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  )}
+
                   <div className="compact-list">
                     {group.notes.map((note) => {
                       const isConfirming = confirmDeleteId === note.id;
@@ -919,6 +1530,11 @@ export default function TurunBarangTab({
           </div>
         )}
       </section>
+
+      <FotoLightboxModal
+        photo={activePhotoModal}
+        onClose={() => setActivePhotoModal(null)}
+      />
     </div>
   );
 }

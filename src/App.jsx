@@ -20,6 +20,12 @@ import InstallAppBanner from './components/InstallAppBanner';
 const ITEMS_SELECT =
   'id, code, name, barcode, grup, pegangan, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
 
+const TURUN_BARANG_SELECT =
+  'id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date, catatan, foto_path';
+
+const TURUN_BUKTI_BUCKET = 'turun-bukti';
+const TURUN_FOTO_SIGNED_URL_TTL = 3600;
+
 const DEFAULT_SETTINGS = {
   jumlah_grup: DEFAULT_JUMLAH_GRUP,
   anchor_date: null,
@@ -140,7 +146,7 @@ export default function App() {
             .order('id', { ascending: false }),
           supabase
             .from('turun_barang')
-            .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date')
+            .select(TURUN_BARANG_SELECT)
             .order('note_date', { ascending: false })
             .order('id', { ascending: false }),
           supabase
@@ -924,6 +930,70 @@ export default function App() {
     return { data };
   }
 
+  async function handleUploadTurunFoto(blob) {
+    if (!supabase || !session?.user?.id) {
+      return { error: 'Sesi login belum siap untuk upload foto.' };
+    }
+    if (!blob) {
+      return { error: 'File foto tidak ditemukan.' };
+    }
+
+    const userId = session.user.id;
+    const uniqueToken =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Math.random().toString(36).slice(2, 10)}${Math.random()
+            .toString(36)
+            .slice(2, 10)}`;
+    const path = `${userId}/${Date.now()}-${uniqueToken}.jpg`;
+
+    try {
+      const { error } = await supabase.storage
+        .from(TURUN_BUKTI_BUCKET)
+        .upload(path, blob, {
+          contentType: 'image/jpeg',
+          upsert: false,
+        });
+
+      if (error) {
+        return { error: formatErrorID('upload foto bukti', error) };
+      }
+
+      return { path };
+    } catch (err) {
+      return { error: formatErrorID('upload foto bukti', err) };
+    }
+  }
+
+  const handleGetTurunFotoUrl = useCallback(async (fotoPath) => {
+    const cleanPath = String(fotoPath ?? '').trim();
+    if (!cleanPath) {
+      return { error: 'Path foto tidak tersedia.' };
+    }
+    if (!supabase) {
+      return { error: 'Koneksi Supabase belum siap.' };
+    }
+
+    try {
+      const { data, error } = await supabase.storage
+        .from(TURUN_BUKTI_BUCKET)
+        .createSignedUrl(cleanPath, TURUN_FOTO_SIGNED_URL_TTL);
+
+      if (error || !data?.signedUrl) {
+        return {
+          error: formatErrorID(
+            'muat foto bukti',
+            error || new Error('URL foto kosong')
+          ),
+        };
+      }
+
+      return { signedUrl: data.signedUrl };
+    } catch (err) {
+      return { error: formatErrorID('muat foto bukti', err) };
+    }
+  }, []);
+
   async function handleAddTurunBarangBatch(payloads = []) {
     if (!Array.isArray(payloads) || payloads.length === 0) {
       return { error: 'Daftar item turun barang masih kosong.' };
@@ -936,12 +1006,14 @@ export default function App() {
       sender: payload.sender,
       ls_number: payload.ls_number,
       note_date: payload.note_date,
+      catatan: payload.catatan ?? null,
+      foto_path: payload.foto_path ?? null,
     }));
 
     const { data, error } = await supabase
       .from('turun_barang')
       .insert(rows)
-      .select('id, item_name, qty_pkg, qty_frc, sender, ls_number, note_date');
+      .select(TURUN_BARANG_SELECT);
 
     if (error) {
       return { error: formatErrorID('simpan catatan turun barang', error) };
@@ -1104,6 +1176,8 @@ export default function App() {
             onAddNotes={handleAddTurunBarangBatch}
             onDeleteNote={handleDeleteTurunBarang}
             onLinkBarcode={handleLinkBarcode}
+            onUploadFoto={handleUploadTurunFoto}
+            onGetFotoUrl={handleGetTurunFotoUrl}
           />
         )}
 

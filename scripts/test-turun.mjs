@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import {
+  computeResizedDimensions,
+  formatFileSizeID,
+} from '../src/lib/imageCompress.js';
+import {
   NO_LS_LABEL,
   calculateGroupTotals,
   findExistingDraftIndex,
@@ -49,6 +53,8 @@ test('3 item satu LS menghasilkan 3 baris payload dengan ls_number, sender, note
       sender: 'Ekspedisi Contoh',
       ls_number: 'LS-SYN-001',
       note_date: '2026-05-12',
+      catatan: null,
+      foto_path: null,
     },
     {
       item_name: 'Produk Sintetis B',
@@ -57,6 +63,8 @@ test('3 item satu LS menghasilkan 3 baris payload dengan ls_number, sender, note
       sender: 'Ekspedisi Contoh',
       ls_number: 'LS-SYN-001',
       note_date: '2026-05-12',
+      catatan: null,
+      foto_path: null,
     },
     {
       item_name: 'Produk Sintetis C',
@@ -65,6 +73,8 @@ test('3 item satu LS menghasilkan 3 baris payload dengan ls_number, sender, note
       sender: 'Ekspedisi Contoh',
       ls_number: 'LS-SYN-001',
       note_date: '2026-05-12',
+      catatan: null,
+      foto_path: null,
     },
   ]);
 });
@@ -90,6 +100,8 @@ test('LS dan pengirim kosong tetap lolos validasi, tanggal kosong pakai today', 
     sender: null,
     ls_number: null,
     note_date: '2026-05-20',
+    catatan: null,
+    foto_path: null,
   });
 
   assert.ok(getHeaderWarnings('', '').includes('Nomor LS'));
@@ -251,6 +263,133 @@ test('findExistingDraftIndex dan matchItemByName mencegah baris dobel', () => {
     findExistingDraftIndex(draft, { itemId: null, itemName: 'Barang Baru Lain' }),
     -1
   );
+});
+
+// 6. Payload catatan + foto_path ditulis sama ke semua baris, kosong/spasi jadi null
+test('validateTurunBarangBatch mengisi catatan dan foto_path ke semua baris dan menormalisasi kosong jadi null', () => {
+  const rows = [
+    { key: 'a', itemName: 'Barang Uji 1', qtyPkg: '2', qtyFrc: '0' },
+    { key: 'b', itemName: 'Barang Uji 2', qtyPkg: '0', qtyFrc: '5' },
+  ];
+
+  const withMeta = validateTurunBarangBatch(
+    rows,
+    {
+      lsNumber: 'LS-CAT-01',
+      sender: 'Supir Contoh',
+      noteDate: '2026-05-16',
+      catatan: '  Toko tutup sementara, barang titip gudang  ',
+      fotoPath: '  user-syn-123/1715000000-abc.jpg  ',
+    },
+    '2026-05-16'
+  );
+
+  assert.equal(withMeta.ok, true);
+  assert.equal(withMeta.payloads.length, 2);
+  for (const row of withMeta.payloads) {
+    assert.equal(row.catatan, 'Toko tutup sementara, barang titip gudang');
+    assert.equal(row.foto_path, 'user-syn-123/1715000000-abc.jpg');
+  }
+
+  const blankMeta = validateTurunBarangBatch(
+    rows,
+    {
+      lsNumber: 'LS-CAT-02',
+      sender: 'Supir Contoh',
+      noteDate: '2026-05-16',
+      catatan: '   \n  ',
+      fotoPath: '   ',
+    },
+    '2026-05-16'
+  );
+
+  assert.equal(blankMeta.ok, true);
+  for (const row of blankMeta.payloads) {
+    assert.equal(row.catatan, null);
+    assert.equal(row.foto_path, null);
+  }
+});
+
+// 7. groupTurunBarangNotes membawa catatan unik non-kosong dan fotoPath per grup
+test('groupTurunBarangNotes mengumpulkan catatan unik dan fotoPath per grup LS', () => {
+  const notesWithMeta = [
+    {
+      id: 'm1',
+      item_name: 'Item Satu',
+      qty_pkg: 3,
+      qty_frc: 0,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-META-1',
+      note_date: '2026-05-17',
+      catatan: '  Barang dus penyok 1  ',
+      foto_path: 'uid-1/foto-ls-1.jpg',
+    },
+    {
+      id: 'm2',
+      item_name: 'Item Dua',
+      qty_pkg: 2,
+      qty_frc: 4,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-META-1',
+      note_date: '2026-05-17',
+      catatan: 'Barang dus penyok 1',
+      foto_path: 'uid-1/foto-ls-1.jpg',
+    },
+    {
+      id: 'm3',
+      item_name: 'Item Tiga',
+      qty_pkg: 1,
+      qty_frc: 0,
+      sender: 'Ekspedisi Contoh',
+      ls_number: 'LS-META-1',
+      note_date: '2026-05-17',
+      catatan: 'Kurang naik 1 dus',
+      foto_path: null,
+    },
+    {
+      id: 'm4',
+      item_name: 'Item Polos',
+      qty_pkg: 5,
+      qty_frc: 0,
+      sender: 'Ekspedisi Lain',
+      ls_number: 'LS-META-2',
+      note_date: '2026-05-17',
+      catatan: '   ',
+      foto_path: null,
+    },
+  ];
+
+  const groups = groupTurunBarangNotes(notesWithMeta);
+  assert.equal(groups.length, 2);
+
+  assert.equal(groups[0].lsNumber, 'LS-META-1');
+  assert.deepEqual(groups[0].catatanList, [
+    'Barang dus penyok 1',
+    'Kurang naik 1 dus',
+  ]);
+  assert.equal(groups[0].catatan, 'Barang dus penyok 1; Kurang naik 1 dus');
+  assert.equal(groups[0].fotoPath, 'uid-1/foto-ls-1.jpg');
+
+  assert.equal(groups[1].lsNumber, 'LS-META-2');
+  assert.deepEqual(groups[1].catatanList, []);
+  assert.equal(groups[1].catatan, '');
+  assert.equal(groups[1].fotoPath, null);
+
+  // Cek helper dimensi & ukuran kompresi
+  assert.deepEqual(computeResizedDimensions(4000, 3000, 1600), {
+    width: 1600,
+    height: 1200,
+  });
+  assert.deepEqual(computeResizedDimensions(1200, 2400, 1600), {
+    width: 800,
+    height: 1600,
+  });
+  assert.deepEqual(computeResizedDimensions(800, 600, 1600), {
+    width: 800,
+    height: 600,
+  });
+  assert.equal(formatFileSizeID(245 * 1024), '245 KB');
+  assert.equal(formatFileSizeID(1.5 * 1024 * 1024), '1,5 MB');
 });
 
 console.log(`Semua ${passed} uji turun barang lolos!`);
