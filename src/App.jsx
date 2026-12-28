@@ -988,6 +988,11 @@ export default function App() {
     return <AuthPage />;
   }
 
+  const activeTabIndex = Math.max(
+    0,
+    TABS.findIndex((t) => t.id === activeTab)
+  );
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -1087,7 +1092,10 @@ export default function App() {
       </main>
 
       <nav className="bottom-nav" aria-label="Navigasi utama">
-        <div className="bottom-nav-inner">
+        <div
+          className="bottom-nav-inner"
+          style={{ '--active-index': activeTabIndex }}
+        >
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (

@@ -89,7 +89,15 @@ export default function AuthPage() {
         </div>
 
         <div className="card auth-card">
-          <div className="segmented" role="tablist" aria-label="Pilih mode akun">
+          <div
+            className="segmented"
+            role="tablist"
+            aria-label="Pilih mode akun"
+            style={{
+              '--active-index': mode === 'login' ? 0 : 1,
+              '--segment-count': 2,
+            }}
+          >
             <button
               type="button"
               role="tab"

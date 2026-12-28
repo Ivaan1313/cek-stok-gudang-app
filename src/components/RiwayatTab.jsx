@@ -42,7 +42,15 @@ export default function RiwayatTab({ checks, itemsById, loading }) {
         </p>
 
         {checks.length > 0 && (
-          <div className="segmented" role="tablist" aria-label="Filter riwayat">
+          <div
+            className="segmented"
+            role="tablist"
+            aria-label="Filter riwayat"
+            style={{
+              '--active-index': filter === 'all' ? 0 : filter === 'diff' ? 1 : 2,
+              '--segment-count': 3,
+            }}
+          >
             <button
               type="button"
               role="tab"

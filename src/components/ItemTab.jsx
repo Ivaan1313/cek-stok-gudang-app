@@ -1913,6 +1913,15 @@ export default function ItemTab({
               className="pegangan-filter-bar"
               role="group"
               aria-label="Filter item pegangan"
+              style={{
+                '--active-index':
+                  peganganFilter === 'semua'
+                    ? 0
+                    : peganganFilter === 'pegangan'
+                      ? 1
+                      : 2,
+                '--segment-count': 3,
+              }}
             >
               {[
                 { id: 'semua', label: 'Semua', count: items.length },
