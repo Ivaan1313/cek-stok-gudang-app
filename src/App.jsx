@@ -15,6 +15,7 @@ import HariIniTab from './components/HariIniTab';
 import ItemTab from './components/ItemTab';
 import TurunBarangTab from './components/TurunBarangTab';
 import RiwayatTab from './components/RiwayatTab';
+import InstallAppBanner from './components/InstallAppBanner';
 
 const ITEMS_SELECT =
   'id, code, name, barcode, grup, pegangan, sys_pkg, sys_frc, avail_pkg, avail_frc, created_at';
@@ -1058,6 +1059,8 @@ export default function App() {
             </button>
           </div>
         )}
+
+        <InstallAppBanner variant="app" />
 
         {activeTab === 'hari_ini' && (
           <HariIniTab

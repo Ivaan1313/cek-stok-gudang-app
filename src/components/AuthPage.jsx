@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { formatErrorID } from '../lib/format';
+import InstallAppBanner from './InstallAppBanner';
 
 export default function AuthPage() {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
@@ -185,6 +186,8 @@ export default function AuthPage() {
             </button>
           </form>
         </div>
+
+        <InstallAppBanner variant="auth" />
       </div>
     </div>
   );
