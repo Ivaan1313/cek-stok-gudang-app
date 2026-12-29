@@ -34,6 +34,7 @@ import {
   animateStaggerList,
 } from '../lib/gsapMotion';
 import { useSessionCollapseMap } from '../lib/collapseStorage';
+import { scrollToItemVerified } from '../lib/scrollToItem';
 import BarcodeScanner from './BarcodeScanner';
 import InstallAppBanner from './InstallAppBanner';
 import CollapsibleSection, {
@@ -1079,39 +1080,32 @@ export default function HariIniTab({
   }, [loading, onRecordWajibHariIni, categorized.rowsToRecord, wajibSignature]);
 
   useEffect(() => {
-    if (!pendingJump) return;
-    let raf1 = 0;
-    let raf2 = 0;
-
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        const isDesktop =
-          typeof window !== 'undefined' && window.innerWidth >= 960;
-        const cardEl =
-          (isDesktop
-            ? document.getElementById(`check-table-item-${pendingJump.itemId}`)
-            : null) || document.getElementById(`check-item-${pendingJump.itemId}`);
-        if (cardEl) {
-          cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          animateScanPulse(cardEl);
-        }
-        const pkgInput = document.getElementById(
-          `phys-pkg-${pendingJump.itemId}`
-        );
-        if (pkgInput) {
-          try {
-            pkgInput.focus({ preventScroll: true });
-          } catch {
-            pkgInput.focus();
-          }
-        }
-        setPendingJump(null);
-      });
-    });
-
+    if (!pendingJump) return undefined;
+    const itemId = pendingJump.itemId;
+    const getCardEl = () => {
+      const isDesktop =
+        typeof window !== 'undefined' && window.innerWidth >= 960;
+      return (
+        (isDesktop
+          ? document.getElementById(`check-table-item-${itemId}`)
+          : null) || document.getElementById(`check-item-${itemId}`)
+      );
+    };
+    // Scroll sesudah animasi lipatan selesai + verifikasi ulang, supaya
+    // item hasil scan benar-benar terlihat tanpa scroll manual.
+    const cancelScroll = scrollToItemVerified(getCardEl, () =>
+      document.getElementById(`phys-pkg-${itemId}`)
+    );
+    const pulseTimer = setTimeout(() => {
+      const cardEl = getCardEl();
+      if (cardEl) animateScanPulse(cardEl);
+    }, 260);
+    // pendingJump tidak dikosongkan di sini: mengosongkannya akan
+    // menjalankan cleanup effect dan membatalkan timer scroll di atas.
+    // Scan berikutnya selalu membuat objek pendingJump baru (seq beda).
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      cancelScroll();
+      clearTimeout(pulseTimer);
     };
   }, [pendingJump]);
 

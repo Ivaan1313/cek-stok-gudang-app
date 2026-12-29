@@ -20,6 +20,7 @@ import {
   isPegangan,
 } from '../lib/pegangan';
 import { useSessionCollapseMap } from '../lib/collapseStorage';
+import { scrollToItemVerified } from '../lib/scrollToItem';
 import BarcodeScanner from './BarcodeScanner';
 import ItemHistoryModal from './ItemHistoryModal';
 import CollapsibleSection, {
@@ -544,6 +545,22 @@ export default function ItemTab({
     setConfirmUnlinkId(null);
   }
 
+  const [pendingScanJump, setPendingScanJump] = useState(null);
+
+  useEffect(() => {
+    if (!pendingScanJump) return undefined;
+    const itemId = pendingScanJump.itemId;
+    return scrollToItemVerified(() => {
+      const isDesktop =
+        typeof window !== 'undefined' && window.innerWidth >= 960;
+      return (
+        (isDesktop
+          ? document.getElementById(`item-table-row-${itemId}`)
+          : null) || document.getElementById(`item-row-${itemId}`)
+      );
+    });
+  }, [pendingScanJump]);
+
   function handleFoundScan({ item }) {
     if (!item) return;
     setSearch('');
@@ -552,6 +569,7 @@ export default function ItemTab({
     collapse.setOpen(gKey, true);
     setOpenItemId(item.id);
     setNoticeMsg(`Ketemu hasil scan: ${item.name}`);
+    setPendingScanJump({ itemId: item.id, seq: Date.now() });
   }
 
   const renderItemDetail = (item) => {
@@ -869,6 +887,7 @@ export default function ItemTab({
             return (
               <article
                 key={item.id}
+                id={`item-row-${item.id}`}
                 className={`compact-row ${isOpen ? 'is-open' : ''}`}
               >
                 <button
@@ -949,7 +968,10 @@ export default function ItemTab({
               const todaySt = todayStatusByItem.get(item.id) || null;
               return (
                 <React.Fragment key={item.id}>
-                  <tr className={isOpen ? 'is-row-open' : ''}>
+                  <tr
+                    id={`item-table-row-${item.id}`}
+                    className={isOpen ? 'is-row-open' : ''}
+                  >
                     <td>
                       {item.code ? (
                         <span className="code-pill">{item.code}</span>

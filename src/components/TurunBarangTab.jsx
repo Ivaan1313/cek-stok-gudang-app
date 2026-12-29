@@ -14,6 +14,7 @@ import {
   validateTurunBarangBatch,
 } from '../lib/turunBarang';
 import { useSessionCollapseMap } from '../lib/collapseStorage';
+import { scrollToItemVerified } from '../lib/scrollToItem';
 import BarcodeScanner from './BarcodeScanner';
 import CollapsibleSection from './CollapsibleSection';
 
@@ -288,41 +289,29 @@ export default function TurunBarangTab({
 
   // Fokus otomatis & scroll ke baris item (baru ditambah / sudah ada / error)
   useEffect(() => {
-    if (!pendingFocus || !pendingFocus.key) return;
-    let raf1 = 0;
-    let raf2 = 0;
-
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        const rowEl = rowRefs.current.get(pendingFocus.key);
-        if (rowEl && typeof rowEl.scrollIntoView === 'function') {
-          rowEl.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center',
-          });
+    if (!pendingFocus || !pendingFocus.key) return undefined;
+    const { key, select } = pendingFocus;
+    // Scroll terverifikasi: tunggu layout menetap, lalu pastikan baris
+    // dan input jumlah benar-benar terlihat (lihat lib/scrollToItem).
+    const cancelScroll = scrollToItemVerified(
+      () => rowRefs.current.get(key),
+      () => pkgInputRefs.current.get(key)
+    );
+    const selectTimer = setTimeout(() => {
+      const pkgInput = pkgInputRefs.current.get(key);
+      if (select && pkgInput && typeof pkgInput.select === 'function') {
+        try {
+          pkgInput.select();
+        } catch {
+          // abaikan bila input tidak mendukung select
         }
-        const pkgInput = pkgInputRefs.current.get(pendingFocus.key);
-        if (pkgInput) {
-          try {
-            pkgInput.focus({ preventScroll: true });
-          } catch {
-            pkgInput.focus();
-          }
-          if (pendingFocus.select && typeof pkgInput.select === 'function') {
-            try {
-              pkgInput.select();
-            } catch {
-              // abaikan bila input tidak mendukung select
-            }
-          }
-        }
-        setPendingFocus(null);
-      });
-    });
-
+      }
+    }, 720);
+    // pendingFocus tidak dikosongkan di sini agar cleanup tidak
+    // membatalkan timer scroll; permintaan berikutnya objek baru.
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      cancelScroll();
+      clearTimeout(selectTimer);
     };
   }, [pendingFocus]);
 
