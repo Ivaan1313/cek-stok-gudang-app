@@ -7,6 +7,7 @@ import {
   getStatusShortLabel,
   parseNonNegInt,
 } from '../lib/format';
+import { getIsiPerPkg, setIsiPerPkgOverride } from '../lib/isiPerPkg';
 import { animateModalEnter } from '../lib/gsapMotion';
 import {
   GRUP_RBT,
@@ -329,6 +330,8 @@ export default function ItemTab({
   const [editAvailFrc, setEditAvailFrc] = useState('');
   const [editGrup, setEditGrup] = useState('');
   const [editPegangan, setEditPegangan] = useState(false);
+  const [editIsiPerPkg, setEditIsiPerPkg] = useState('');
+  const [editInitialIsiPerPkg, setEditInitialIsiPerPkg] = useState('');
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -434,6 +437,10 @@ export default function ItemTab({
     setEditAvailFrc(String(item.avail_frc ?? 0));
     setEditGrup(normalizeGrupCode(item.grup) || '');
     setEditPegangan(isPegangan(item));
+    const currentIsi = getIsiPerPkg(item.code, item);
+    const initialIsiStr = currentIsi !== null ? String(currentIsi) : '';
+    setEditIsiPerPkg(initialIsiStr);
+    setEditInitialIsiPerPkg(initialIsiStr);
   }
 
   function cancelEdit() {
@@ -441,7 +448,7 @@ export default function ItemTab({
     setEditError('');
   }
 
-  async function handleSaveEdit(itemId) {
+  async function handleSaveEdit(item) {
     setEditError('');
     const pkgParsed = parseNonNegInt(editPkg, 0);
     if (!pkgParsed.ok) {
@@ -464,8 +471,20 @@ export default function ItemTab({
       return;
     }
 
+    const itemCode = String(item?.code ?? '').trim();
+    const trimmedIsi = String(editIsiPerPkg ?? '').trim();
+    let parsedIsiValue = null;
+    if (itemCode && trimmedIsi !== '') {
+      const isiParsed = parseNonNegInt(trimmedIsi, 0);
+      if (!isiParsed.ok) {
+        setEditError(`Isi per PKG (FRC): ${isiParsed.error}`);
+        return;
+      }
+      parsedIsiValue = isiParsed.value > 0 ? isiParsed.value : null;
+    }
+
     setSavingEdit(true);
-    const result = await onUpdateItemStock(itemId, {
+    const result = await onUpdateItemStock(item.id, {
       sys_pkg: pkgParsed.value,
       sys_frc: frcParsed.value,
       avail_pkg: availPkgParsed.value,
@@ -478,6 +497,10 @@ export default function ItemTab({
     if (result?.error) {
       setEditError(result.error);
       return;
+    }
+
+    if (itemCode && trimmedIsi !== editInitialIsiPerPkg) {
+      setIsiPerPkgOverride(itemCode, parsedIsiValue);
     }
 
     setEditingId(null);
@@ -581,11 +604,13 @@ export default function ItemTab({
     const isDeleting = deletingId === item.id;
     const isConfirmingUnlink = confirmUnlinkId === item.id;
     const isUnlinking = unlinkingId === item.id;
+    const hasItemCode = Boolean(String(item.code ?? '').trim());
     const itemOut = getItemOut(
       item.sys_pkg,
       item.sys_frc,
       item.avail_pkg,
-      item.avail_frc
+      item.avail_frc,
+      getIsiPerPkg(item.code, item)
     );
 
     return (
@@ -734,6 +759,32 @@ export default function ItemTab({
                 />
               </div>
             </div>
+            <div className="field">
+              <label htmlFor={`edit-isi-pkg-${item.id}`}>
+                Isi per PKG (FRC){' '}
+                <span className="field-optional">(opsional)</span>
+              </label>
+              <input
+                id={`edit-isi-pkg-${item.id}`}
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                placeholder={
+                  hasItemCode
+                    ? 'Kosongkan untuk pakai bawaan'
+                    : 'Butuh kode barang'
+                }
+                value={editIsiPerPkg}
+                onChange={(e) => setEditIsiPerPkg(e.target.value)}
+                disabled={savingEdit || !hasItemCode}
+              />
+              <p className="muted-text small-note">
+                {hasItemCode
+                  ? 'Disimpan lokal di perangkat ini. Kosongkan untuk pakai bawaan atau hapus pengaturan khusus.'
+                  : 'Item belum memiliki kode barang sehingga isi per PKG tidak bisa disimpan.'}
+              </p>
+            </div>
             <div className="btn-row">
               <button
                 type="button"
@@ -746,7 +797,7 @@ export default function ItemTab({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => handleSaveEdit(item.id)}
+                onClick={() => handleSaveEdit(item)}
                 disabled={savingEdit}
               >
                 {savingEdit ? 'Menyimpan…' : 'Simpan Perubahan'}

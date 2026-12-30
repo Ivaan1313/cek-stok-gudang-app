@@ -3,6 +3,7 @@
  */
 
 import { getCheckStatus, getItemOut } from './format.js';
+import { getIsiPerPkg } from './isiPerPkg.js';
 
 const THRESHOLD_STORAGE_KEY = 'cek_stok_low_stock_threshold_v1';
 export const DEFAULT_LOW_STOCK_PKG = 2;
@@ -77,7 +78,13 @@ export function analyzeStockAlerts({
         )
       : null;
 
-    const itemOut = getItemOut(sysPkg, sysFrc, availPkg, availFrc);
+    const itemOut = getItemOut(
+      sysPkg,
+      sysFrc,
+      availPkg,
+      availFrc,
+      getIsiPerPkg(item.code, item)
+    );
     const isMinusCheck =
       latestStatus &&
       (latestStatus.type === 'minus' ||

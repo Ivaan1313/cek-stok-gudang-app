@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { matchScannedBarcode } from '../lib/barcodeMatch';
 import { formatPkgFrc, getItemOut } from '../lib/format';
+import { getIsiPerPkg } from '../lib/isiPerPkg';
 
 function BarcodeIcon() {
   return (
@@ -721,7 +722,8 @@ export default function BarcodeScanner({
                             it.sys_pkg,
                             it.sys_frc,
                             it.avail_pkg,
-                            it.avail_frc
+                            it.avail_frc,
+                            getIsiPerPkg(it.code, it)
                           );
                           return (
                             <button

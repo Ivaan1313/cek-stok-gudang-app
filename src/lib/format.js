@@ -104,17 +104,38 @@ export function getCheckStatus(physPkg, physFrc, sysPkg, sysFrc) {
 }
 
 /**
- * Hitung Item Keluar = OnHand - Available per komponen PKG dan FRC apa adanya.
- * Tidak melakukan konversi/pinjam PKG (boleh negatif).
+ * Hitung Item Keluar = OnHand - Available per komponen PKG dan FRC.
+ * Jika isiPerPkg (> 0) diberikan dan FRC mentah < 0 dengan PKG mentah >= 0,
+ * lakukan normalisasi pinjam PKG secukupnya (Math.ceil(|frc| / isiPerPkg))
+ * HANYA bila hasil PKG setelah pinjam tetap >= 0.
+ * Jika isiPerPkg tidak diberikan/invalid, PKG mentah < 0, atau pinjaman
+ * membuat PKG negatif, hasil mentah ditampilkan apa adanya.
  */
-export function getItemOut(sysPkg, sysFrc, availPkg, availFrc) {
+export function getItemOut(sysPkg, sysFrc, availPkg, availFrc, isiPerPkg) {
   const onhandPkg = Number(sysPkg) || 0;
   const onhandFrc = Number(sysFrc) || 0;
   const availablePkg = Number(availPkg) || 0;
   const availableFrc = Number(availFrc) || 0;
 
-  const rawPkg = onhandPkg - availablePkg;
-  const rawFrc = onhandFrc - availableFrc;
+  let rawPkg = onhandPkg - availablePkg;
+  let rawFrc = onhandFrc - availableFrc;
+
+  const isi =
+    isiPerPkg === null ||
+    isiPerPkg === undefined ||
+    isiPerPkg === '' ||
+    typeof isiPerPkg === 'boolean'
+      ? NaN
+      : Number(isiPerPkg);
+
+  if (rawFrc < 0 && rawPkg >= 0 && Number.isFinite(isi) && isi > 0) {
+    const borrowPkg = Math.ceil(Math.abs(rawFrc) / isi);
+    if (rawPkg - borrowPkg >= 0) {
+      rawPkg -= borrowPkg;
+      rawFrc += borrowPkg * isi;
+    }
+  }
+
   const pkg = Object.is(rawPkg, -0) ? 0 : rawPkg;
   const frc = Object.is(rawFrc, -0) ? 0 : rawFrc;
 

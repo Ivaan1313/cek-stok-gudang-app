@@ -5,6 +5,7 @@ import {
   getItemOut,
   parseNonNegInt,
 } from '../lib/format';
+import { getIsiPerPkg } from '../lib/isiPerPkg';
 import { compressImageToJpeg, formatFileSizeID } from '../lib/imageCompress';
 import {
   findExistingDraftIndex,
@@ -1091,7 +1092,8 @@ export default function TurunBarangTab({
                   itemBanner.stockMeta.sysPkg,
                   itemBanner.stockMeta.sysFrc,
                   itemBanner.stockMeta.availPkg,
-                  itemBanner.stockMeta.availFrc
+                  itemBanner.stockMeta.availFrc,
+                  getIsiPerPkg(itemBanner.code)
                 )
               : null;
 

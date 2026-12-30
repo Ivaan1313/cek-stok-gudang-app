@@ -9,6 +9,7 @@ import {
   getStatusShortLabel,
   parseNonNegInt,
 } from '../lib/format';
+import { getIsiPerPkg } from '../lib/isiPerPkg';
 import {
   DEFAULT_BATAS_TERTINGGAL,
   DEFAULT_JUMLAH_GRUP,
@@ -145,7 +146,8 @@ function CheckFormDetail({
     item.sys_pkg,
     item.sys_frc,
     item.avail_pkg,
-    item.avail_frc
+    item.avail_frc,
+    getIsiPerPkg(item.code, item)
   );
 
   const itemIsPegangan = isPegangan(item);
